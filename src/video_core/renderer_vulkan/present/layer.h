@@ -13,6 +13,7 @@
 #include <variant>
 
 #include "common/math_util.h"
+#include "common/scratch_buffer.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 #include "video_core/renderer_vulkan/present/fsr.h"
@@ -71,7 +72,8 @@ private:
     void CreateStagingBuffer(const Device& device, const Tegra::FramebufferConfig& framebuffer);
     void CreateRawImages(const Device& device, const Tegra::FramebufferConfig& framebuffer);
 
-    void RefreshResources(const Device& device, const Tegra::FramebufferConfig& framebuffer);
+    void RefreshResources(const Device& device, const Tegra::FramebufferConfig& framebuffer,
+                          bool needs_upload);
     void SetAntiAliasPass(const Device& device);
 #ifdef HAS_RESHADE
     void SetPostProcessPass(const Device& device, bool is_applet);
@@ -96,10 +98,12 @@ private:
     vk::DescriptorSets descriptor_sets{};
 
     vk::Buffer buffer{};
+    Common::ScratchBuffer<u8> tiled_pixels;
     std::vector<vk::Image> raw_images{};
     std::vector<vk::ImageView> raw_image_views{};
     u32 raw_width{};
     u32 raw_height{};
+    u32 raw_stride{};
     Service::android::PixelFormat pixel_format{};
 
     Settings::AntiAliasing anti_alias_setting{};

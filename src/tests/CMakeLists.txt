@@ -233,6 +233,10 @@ add_executable(tests
 
 create_target_directory_groups(tests)
 
+if (CMAKE_SYSTEM_NAME STREQUAL "HarmonyOS")
+    target_sources(tests PRIVATE video_core/ohos_sync.cpp)
+endif()
+
 if (ENABLE_UPDATE_CHECKER)
     target_sources(tests PRIVATE
         common/update_checker.cpp

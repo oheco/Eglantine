@@ -1,0 +1,160 @@
+{
+  "boost_headers": {
+    "archive": "boost_headers-boost-1.91.0.tar.gz",
+    "version": "boost-1.91.0",
+    "url": "https://github.com/boostorg/headers/archive/boost-1.91.0.tar.gz",
+    "sha256": "816820256339b2d789de6c37e5aca905ca1949b37ff7df168206a47fe3a90737",
+    "license": "BSL-1.0",
+    "patches": []
+  },
+  "enet": {
+    "archive": "enet-v1.3.18.tar.gz",
+    "version": "v1.3.18",
+    "url": "https://github.com/lsalzman/enet/archive/v1.3.18.tar.gz",
+    "sha256": "28603c895f9ed24a846478180ee72c7376b39b4bb1287b73877e5eae7d96b0dd",
+    "license": "MIT",
+    "patches": []
+  },
+  "frozen": {
+    "archive": "frozen-61dce5ae18.tar.gz",
+    "version": "61dce5ae18",
+    "url": "https://github.com/serge-sans-paille/frozen/archive/61dce5ae18.tar.gz",
+    "sha256": "bc2c99d2f543ecf7e67381adbeae96176ad7d4945a57077923ee2939c7f70685",
+    "license": "Apache-2.0",
+    "patches": []
+  },
+  "httplib": {
+    "archive": "httplib-v0.46.0.tar.gz",
+    "version": "v0.46.0",
+    "url": "https://github.com/yhirose/cpp-httplib/archive/v0.46.0.tar.gz",
+    "sha256": "4b91c970132cd140586ba880beab099fd16f0dc48425a5a60c418422c04d9fc1",
+    "license": "MIT",
+    "patches": [
+      "0001-mingw.patch",
+      "0002-mingw-dns-cancel.patch"
+    ]
+  },
+  "lz4": {
+    "archive": "lz4-ebb370ca83.tar.gz",
+    "version": "ebb370ca83",
+    "url": "https://github.com/lz4/lz4/archive/ebb370ca83.tar.gz",
+    "sha256": "eb1a93e934d4fd29df6e2061ba0bf447568561764d758f4a5662c0e29370ffa9",
+    "license": "BSD-2-Clause (lib)",
+    "patches": []
+  },
+  "nlohmann": {
+    "archive": "nlohmann-v3.12.0.tar.gz",
+    "version": "v3.12.0",
+    "url": "https://github.com/nlohmann/json/archive/v3.12.0.tar.gz",
+    "sha256": "4b92eb0c06d10683f7447ce9406cb97cd4b453be18d7279320f7b2f025c10187",
+    "license": "MIT",
+    "patches": []
+  },
+  "openssl": {
+    "archive": "openssl-openssl-3.6.2.tar.gz",
+    "version": "openssl-3.6.2",
+    "url": "https://github.com/openssl/openssl/archive/openssl-3.6.2.tar.gz",
+    "sha256": "bc7dc809d1842e4a9c190765d83fb6a88084c75c8b04b4c3c304a929d33a5108",
+    "license": "Apache-2.0",
+    "scope": "The patch list is for the prepared CPM source only. The native static build uses the original archive with tools/ohos/core/99-ohos.conf and no CPM patches.",
+    "patches": [
+      "0001-add-bundled-cert.patch"
+    ]
+  },
+  "openssl-cmake": {
+    "archive": "openssl-cmake-3.6.2.tar.gz",
+    "version": "3.6.2",
+    "url": "https://github.com/jimmy-park/openssl-cmake/archive/3.6.2.tar.gz",
+    "sha256": "2beabbb4d9a472dda6788a02e14f38d101175b6081cabad8f87d279562346fb3",
+    "license": "MIT",
+    "patches": [
+      "0001-cpmutil-compat.patch",
+      "0002-use-ccache.patch",
+      "0003-use-cmake-compiler-flags.patch",
+      "0004-use-shell-wrapper.patch"
+    ]
+  },
+  "opus": {
+    "archive": "opus-a3f0ec02b3.tar.gz",
+    "version": "a3f0ec02b3",
+    "url": "https://github.com/xiph/opus/archive/a3f0ec02b3.tar.gz",
+    "sha256": "c9516dbef7d8ed0f7a0a18530749925d388d2114932ae732a6fde3f1422bd3cd",
+    "license": "BSD-3-Clause; see COPYING and LICENSE_PLEASE_READ.txt",
+    "patches": []
+  },
+  "simpleini": {
+    "archive": "simpleini-v4.25.tar.gz",
+    "version": "v4.25",
+    "url": "https://github.com/brofield/simpleini/archive/v4.25.tar.gz",
+    "sha256": "10001ee1486ae55259a5408786262bc0f72d699bc9637d536ebc62765d3ecd3b",
+    "license": "MIT",
+    "patches": []
+  },
+  "sirit": {
+    "archive": "sirit-v1.0.5.tar.gz",
+    "version": "v1.0.5",
+    "url": "https://github.com/eden-emulator/sirit/archive/v1.0.5.tar.gz",
+    "sha256": "eda46f8bfb109a6cd14fa9816dfcb34fcde934051892c7801f43b7d37f4ec2cc",
+    "license": "BSD-3-Clause headers on all non-empty C++ sources under src and include. Retain the archive's LICENSE (AGPL-3.0) and LICENSE.txt (GPL-3.0) as well.",
+    "patches": []
+  },
+  "spirv-headers": {
+    "archive": "spirv-headers-vulkan-sdk-1.4.341.0.tar.gz",
+    "version": "vulkan-sdk-1.4.341.0",
+    "url": "https://github.com/KhronosGroup/SPIRV-Headers/archive/vulkan-sdk-1.4.341.0.tar.gz",
+    "sha256": "cab0a654c4917e16367483296b44cdb1d614e3120c721beafcd37e3a8580486c",
+    "license": "MIT; exceptions listed in LICENSE",
+    "patches": []
+  },
+  "tzdb": {
+    "archive": "tzdb-230326.tar.gz",
+    "version": "230326",
+    "url": "https://git.eden-emu.dev/eden-emu/tzdb_to_nx/releases/download/230326/230326.tar.gz",
+    "sha256": "e5db90dd681b6e6bb4aa13ad446b138d424762e996a5830ba5dbcd88b3a9038b",
+    "license": "Public-domain tz data. The MIT converter and BSD-licensed date/strftime sources are not part of this data archive.",
+    "converter": "https://git.eden-emu.dev/eden-emu/tzdb_to_nx/src/commit/d548b3bca566a5224468e77f275437b990bd147d/README.md",
+    "data_license": "https://github.com/eggert/tz/blob/afcea8761543ac97aeee6399b62763ffa0abfac4/LICENSE",
+    "patches": []
+  },
+  "zbic": {
+    "archive": "zbic-11b08f2712264bbed731545085cbd9702096ceb7.tar.gz",
+    "version": "11b08f2712264bbed731545085cbd9702096ceb7",
+    "url": "https://github.com/kinnay/zbic/archive/11b08f2712264bbed731545085cbd9702096ceb7.tar.gz",
+    "sha256": "b5edd02de98b9fec4d8f1cc867782cf4dc3e52d605bb13f63de7d0c194ef28be",
+    "patch": "zbic-ohos.patch",
+    "license": "GPL-2.0 in LICENSE. The included Zstandard files src/zstd.c, zstd.h and zstd_errors.h carry separate BSD-style OR GPL-2.0 notices; see README.md for their Atmosphere-NX origin. The Python extension is not linked.",
+    "patches": []
+  },
+  "zlib": {
+    "archive": "zlib-v1.3.2.tar.gz",
+    "version": "v1.3.2",
+    "url": "https://github.com/madler/zlib/archive/v1.3.2.tar.gz",
+    "sha256": "b99a0b86c0ba9360ec7e78c4f1e43b1cbdf1e6936c8fa0f6835c0cd694a495a1",
+    "license": "Zlib",
+    "patches": []
+  },
+  "zstd": {
+    "archive": "zstd-33618c8.tar.gz",
+    "version": "33618c8",
+    "url": "https://github.com/facebook/zstd/archive/33618c8.tar.gz",
+    "sha256": "4e63f3f2e6e4eb37fec3cc768168f31be835d4a141bb6355cff8f764ebdb1862",
+    "license": "BSD-3-Clause OR GPL-2.0",
+    "patches": []
+  },
+  "sdl3": {
+    "archive": "sdl3-release-3.4.8.tar.gz",
+    "version": "release-3.4.8",
+    "url": "https://github.com/libsdl-org/SDL/archive/release-3.4.8.tar.gz",
+    "sha256": "429a9f38483f834da5727a63dd7b5127a7c9d06a16439d7c6de4b7ebbfdb6374",
+    "license": "Zlib",
+    "patches": []
+  },
+  "ffmpeg": {
+    "archive": "ffmpeg-c7b5f1537d.tar.gz",
+    "version": "c7b5f1537d",
+    "url": "https://github.com/FFmpeg/FFmpeg/archive/c7b5f1537d.tar.gz",
+    "sha256": "33cf0059e7fa45251a7834bdcb66d4e409f5be490aa1d91f2d2aa3561f7bf9fd",
+    "license": "LGPL-2.1-or-later; depends on enabled components",
+    "patches": []
+  }
+}

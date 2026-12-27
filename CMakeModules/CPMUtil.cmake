@@ -155,6 +155,9 @@ function(get_cache_path package key out)
 endfunction()
 
 function(cpm_download url file)
+    if(EGLANTINE_OFFLINE)
+        message(FATAL_ERROR "Offline build: missing local source for ${url}")
+    endif()
     echo("Downloading ${url} to ${file}")
     list(LENGTH ARGN argn_len)
     if(argn_len GREATER 0)
@@ -958,6 +961,9 @@ function(AddCIPackage)
         set(sha512sum_file
             "${CMAKE_CURRENT_BINARY_DIR}/.cpmutil_${ARTIFACT}_sha512sum")
 
+        if(EGLANTINE_OFFLINE)
+            message(FATAL_ERROR "Offline build cannot fetch a CI package: ${ARTIFACT}")
+        endif()
         file(DOWNLOAD "${sha512sum_url}" "${sha512sum_file}"
             STATUS sha512sum_status)
         list(GET sha512sum_status 0 sha512sum_error)

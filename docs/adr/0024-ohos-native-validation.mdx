@@ -1,0 +1,222 @@
+# Native HarmonyOS validation
+
+Status: accepted for the HarmonyOS port.
+
+## Context
+
+The host compiler defines both `__OHOS__` and `__linux__`. An X11 or Wayland
+surface and a versioned Linux Vulkan loader do not match the HarmonyOS SDK.
+The host has CMake 3.28; Eglantine's main build requires 3.31. The embedded
+Dynarmic target has its own build description and can be tested independently.
+
+## Decision
+
+Use the native CMake host system name and a small platform module. Check the
+architecture and compiler's target macros. Use `libvulkan.so`, an OHOS native
+window and `VK_OHOS_surface` for windowed instances. Keep headless instances
+independent of the surface extension. Leave the main build's minimum version
+unchanged.
+
+Build the real Dynarmic subdirectory against pinned local sources. The
+test target provides stderr logging and treats soft assertions as fatal.
+Its dependency on Oaknut uses the existing code protection hooks. On OHOS
+the code cache starts writable, becomes executable only after code generation
+and returns to writable before modification. Permission errors must not
+silently select a writable and executable mapping.
+
+Test that transition in the signed application as well as the terminal.
+On the API 26 development computer the presenter reported a guest failure
+even with the normal anonymous executable memory permission granted. An
+isolated page probe in the same worker returned `EINVAL` when changing the
+private mapping from RW to RX. Check this before either native engine runs,
+and report the transition and errno. The development build also requests
+the official writable code memory ACL, which must be allowed by the selected
+developer profile. No global memory policy is changed.
+
+After the prelude or a cache reset, make the unused tail writable and
+non-executable. For subsequent blocks reopen only the current page; all
+untouched pages beyond it are already writable. Invalidate the emitted
+instructions and mark their pages read-only and executable before dispatch.
+Apply the same transitions to older blocks when relinking them, including
+invalidation. Changing protection on the entire cache for every new block
+made the first NX2 presentation take minutes on the test device.
+
+Keep the 39-bit address space independent of contiguous reservation. When
+the reservation fails on this host the shared backing is still usable by
+the page table, including pin tracking and physical page reclamation.
+Do not install the fastmem signal handler when a JIT has no fastmem pointer.
+The application holds its core module for the process lifetime, serializes
+sessions and cancels work when the window generation changes. Its teardown
+must not leave the caller with a signal handler in unloaded code or change
+the calling thread's alternate signal stack. A failed Vulkan initialization
+must destroy the temporary application process before releasing NX2 memory.
+
+Build the editable DevEco archive from an explicit list of staged host
+sources, the prebuilt ARM64 pair and the verified license files. Do not copy
+the build directory wholesale: its dependency links point into the installed
+SDK, and a developer may have local signing settings. The command-line
+archive keeps its terminal signatures. The application project contains
+copies without those signatures for the standard HarmonyOS HAP signing flow.
+
+Route keys only from the focused XComponent and release them on loss of
+focus. Use an OHAudio renderer for output, with the existing silent clock
+for input and failed output streams. This keeps audio timing independent of
+microphone permissions. Preserve the existing numeric audio backend IDs.
+
+Run the same self-authored A64 image through the JIT fixture, the NRO
+loader and the ExeFS loader with synthetic platform metadata. Only the JIT
+fixture sets the frequency. For raw framebuffer presentation, use a direct
+span only when the device mapping covers the complete tiled image. Gather
+discontiguous pages before unswizzling. The test host requests a composite
+after the guest writes its frame; a successful callback alone does not
+prove the consumer received the right pixels.
+
+Use disposable profiles and copy a selected homebrew image into its own
+input tree before loading. The directory loader also searches neighboring
+paths for metadata and other modules. Validate the snapshot before passing
+it to the loader. Do not apply the clock guest's entry-relative reads,
+controller test or artificial composite to user-supplied programs.
+
+Keep one-shot tests separate from persistent library sessions. The latter
+use a content ID to isolate per-game profiles even when two applications
+lack a title ID. Serialize access to the shared core and the library during
+play. Validate the selected read-only inputs, publish the private snapshot
+atomically and retain the profile on removal. Read only the executable bytes
+of an NRO into its code set; its accompanying RomFS can be much larger.
+Use the existing NUP catalog, package selection and virtual filesystem rather
+than extracting the archive. Keep the optional playable guest on the same
+loader, input, audio and presentation paths as imported applications.
+
+Choose the guest memory layout and scheduling mode before initializing the
+system. Keep ARM64 Dynarmic with checked page-table loads as the compatibility
+path. A small dispatch table per JIT keys entries by the full location
+descriptor, including FPCR, and clears them with their translated blocks.
+The local 39-bit host cannot reserve a 512 GiB contiguous window. For
+fastmem, try 256 GiB plus alignment padding. The JavaScript runtime can
+fragment this space even on a machine with ample physical memory. Halve
+the reservation down to 32 GiB before falling back to page tables. Keep
+the heap and stack near the code for non-randomized direct JIT mappings.
+Never fold guest addresses into this window. Addresses above it, crossing a page or requiring unaligned
+ordered access take the slow path. Route a protected access back into the
+JIT only for a registered instruction; move recompilation out of the signal
+handler. Preserve the previous host handlers and their signal stack.
+
+Build native execution separately and require explicit selection. It is not
+a sandbox. Reserve a low, aligned address range before relocating the guest,
+and keep all its allocations inside that range. The kernel allowed shared
+data views but refused executable shared mappings. Publish code into independent
+private pages, switching from writable to executable after synchronizing the
+instruction cache. A data alias must not change previously published code.
+Keep the 16 GiB heap region and 2 GiB stack region. For 64 or 128 GiB native
+windows only, bound the kernel and base alias regions to one quarter each,
+and the additional NX2 alias region to one eighth. Report the resulting
+limits to the guest. The configured physical memory size does not change.
+These smaller virtual regions can limit applications with large reservations.
+Protect only data when tracking GPU access. Check control signal ownership,
+signal masks, TLS, the alternate signal stack and FP/SIMD state. A failed
+preflight permits JIT fallback before patching. Do not retry a partially
+executed native program on a different backend in the same address space.
+
+Leave the host thread pointer installed throughout execution. A synchronous
+access fault failed to reach the application handler with a substituted
+thread pointer on the tested runtime. Resolve guest TLS through a bounded
+per-host-thread slot. Restart the lookup if a guest changes cores mid-lookup.
+Clear the active slot before resuming the interrupted host context. Resolve
+GPU page claims outside the signal handler and the CPU scheduling lock.
+Ignore late control signals without an outstanding request. A scheduling
+break before entry must not replace the next guest's TLS. Propagate
+alignment faults to ordinary thread context before looking up permissions.
+Serialize native claim changes with the protection check, but release this
+lock before waiting for a GPU operation. A claim can expire while two cores
+handle the same page. For a tracked page or a repeated fault after the claim
+expires, interpret a supported memory instruction only after validating the
+guest PC and access range. Require write permission for stores. Do not
+silently skip an unknown instruction. Use the existing
+proactive linear-image writeback policy only for the combination of parallel
+NX2 graphics and native execution; leave higher accuracy modes unchanged.
+
+Keep the default clock diagnostics single-core and independent of per-game
+cache state. Limit the default Vulkan translation and build pools to CPUs
+available to the invoking thread, without changing its affinity. For a stable
+synchronous split renderer, overlap image acquisition with the Vulkan worker
+and still join it before submitting or rebuilding. Alternate applet output
+images and their descriptors so one frame's capture need not reuse a resource
+that the preceding frame still owns. Retain the per-slot completion checks.
+The shared capture pool is the only consumer of these images on this host.
+Enable its extra pass when VI allocates the pool. Ordinary screenshots and
+startup detection still use separate explicit requests. Allocate upload
+images only on the unaccelerated path. On matching formats and extents,
+copy without filtering and retain both waits guarding presentation.
+
+Keep guest frame timing separate from the optional host limit. Use a
+monotonic deadline with fractional carry and reset it after a stall. A
+cancel or pause wakes the waiting renderer. For fractional resolution
+presets, use the same denominator for the image, clip, copy, sampler and
+memory accounting. A surface size is not a measurement of guest resolution.
+
+Keep the launch cover until there is evidence of a lit guest image. A VI
+callback can represent a perfectly black surface. During startup only, use
+the renderer's existing readback interface at low frequency on a small image.
+Own each result independently of the session because its callback may finish
+on another thread. Never put frame pixels into persistent application data.
+The shader progress callback counts build attempts, not driver cache hits.
+
+Queue only duplicated, read-only file descriptors from the document picker.
+Run the session on a dedicated thread because the emulated kernel keeps
+thread-local state while N-API may reuse its workers. Count launched service
+processes and wait for their server registrations before resuming the
+application or shutting down a partially started session on OHOS. For
+multicore sessions, resume the timing thread before the registration wait.
+Without timer events, some guest services cannot complete registration. Keep
+the readiness barrier in place and pause the timer again if startup fails.
+An immediate stop otherwise closes a partial set of services. Registrations
+arriving after that first close cannot finish once their guest CPU is gone.
+Use the existing kernel lock and a bounded wait, not a fixed delay or a
+hard-coded count. A timeout blocks application resume. Late servers enter
+their already-stopped loop so that the normal completion signal is set.
+Join host service threads before closing the kernel's CPU cores. The two
+stop tests check exclusive use and restart after input validation and after
+an A64 guest has emitted a distinct `OutputDebugString` marker.
+
+Use the same storage alignment on both sides of NVN shader translation:
+the shader adds the low address bits and the descriptor covers the aligned
+prefix. Mirror and inline-update copies must preserve those low address bits
+even when the arena allocation starts at an aligned offset. Restore logical
+buffer ranges after descriptor submission because later operations address
+the original range. Track the final FSR color write
+before a transfer reads its output. Where vertex stores are unavailable,
+mesh argument conversion uses the existing compute pass outside rendering.
+Do not promote missing Vulkan features to supported ones.
+
+For discard-only vertex programs with a single provably repeatable word
+store, use a one-pixel primitive and a fragment store when the host only
+supports fragment writes. Restrict conversion to a checked SPIR-V subset
+with no vertex fetches, atomics, lane operations or complex control flow.
+The generated fragment terminates without writing color, depth or samples.
+Keep guest vertex bindings and store tracking; change only the host pipeline
+and do not cache its fragment as a translated vertex module. This is not a
+general replacement for vertex pipeline stores.
+
+The tested OHOS surface exposes RGBA. Use the actual chosen swapchain
+format for its view; the desktop BGRA assumption interchanged red and blue.
+On the tested driver, gathering with dynamic per-tap offsets returned the
+center sample four times. For normalized 2D coordinates the native workaround
+adds each signed offset divided by the level-zero extent before gathering.
+The no-Int64 path normalizes both words of an integer before rounding once
+to the nearest even F32, avoiding double rounding and cancellation.
+
+On Maleoon the timestamp stress case exhausted host resources even when
+the command buffer was split and the queue was idle between pieces. Read
+completed slots and reset the pool before reusing them. Keep accumulated
+interval indices independent of the physical query index. Batch occlusion
+readback uses 64-bit results with availability on this driver: host reads
+of all 300 queries matched, but compact transfer results lost alternating
+samples. Preserve the test's cumulative sample and reset checks.
+
+## Consequences
+
+The native test build checks selected upstream components without pulling in
+Qt. It is not a replacement for the application. An executable started from
+a shell and a signed application can have different GPU, memory and process
+permissions. Only the application can establish the latter. See the
+[build and validation guide](../build/HarmonyOS).

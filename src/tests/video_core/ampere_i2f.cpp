@@ -59,7 +59,8 @@ struct IrPools {
     Shader::ObjectPool<Shader::IR::Block> block;
 };
 
-Shader::IR::Program TranslateDirect(IrPools& pools, std::span<const Instruction> code) {
+Shader::IR::Program TranslateDirect(IrPools& pools, std::span<const Instruction> code,
+                                    bool support_int64 = false) {
     const auto analysis = AnalyzeProgram(code);
     INFO(analysis.error);
     REQUIRE(static_cast<bool>(analysis));
@@ -67,6 +68,7 @@ Shader::IR::Program TranslateDirect(IrPools& pools, std::span<const Instruction>
     Shader::ObjectPool<Shader::Maxwell::Flow::Block> flow_pool;
     Shader::HostTranslateInfo host{};
     host.min_ssbo_alignment = 16;
+    host.support_int64 = support_int64;
     auto program = Shader::Ampere::TranslateProgram(pools.inst, pools.block, flow_pool, env, code,
                                                     {}, analysis.uses_async_copy,
                                                     &analysis.branch_targets, host);
@@ -87,6 +89,32 @@ bool HasOpcode(const Shader::IR::Program& program, Shader::IR::Opcode op) {
 
 constexpr Instruction StoreAt(u32 reg, u32 offset = 0) {
     return Instruction{{0x10007386, reg | (offset << 8), 0x0010a900, Sched}};
+}
+
+TEST_CASE("Ampere I2F.F32.RN rounds a 64-bit input only once", "[video_core][ampere][i2f]") {
+    using Shader::IR::Opcode;
+    for (const bool is_signed : {false, true}) {
+        CAPTURE(is_signed);
+        const std::array<Instruction, 7> code{{
+            PTR0,
+            PTR1,
+            {{0x00027919, 0, 0x25U << 8, Sched}},
+            TID_R3,
+            {{0x00047312, 2, is_signed ? 0x00301400U : 0x00301000U, Sched}},
+            StoreAt(4),
+            EXIT,
+        }};
+        const auto conversion = is_signed ? Opcode::ConvertF32S64 : Opcode::ConvertF32U64;
+        IrPools native_pools;
+        const auto native = TranslateDirect(native_pools, code, true);
+        CHECK(HasOpcode(native, conversion));
+
+        IrPools fallback_pools;
+        const auto fallback = TranslateDirect(fallback_pools, code, false);
+        CHECK_FALSE(HasOpcode(fallback, conversion));
+        CHECK_FALSE(HasOpcode(fallback, Opcode::FPFma32));
+        CHECK(HasOpcode(fallback, Opcode::FindUMsb32));
+    }
 }
 
 TEST_CASE("Ampere I2F.F32.S16 emits signed 16-bit conversion", "[video_core][ampere]") {

@@ -38,6 +38,11 @@ struct GuestContext {
     u32 svc{};
     System* system{};
     ArmNce* parent{};
+#ifdef __OHOS__
+    std::atomic<bool> interrupt_queued{};
+    u64 guest_begin{};
+    u64 guest_end{};
+#endif
 };
 
 static_assert(offsetof(GuestContext, sp) == GuestContextSp);

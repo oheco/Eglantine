@@ -136,7 +136,9 @@ if(ENABLE_CUBEB)
     endif()
 endif()
 
-if (NOT YUZU_USE_BUNDLED_SDL3)
+if (NOT EGLANTINE_USE_SDL3)
+    message(STATUS "Using HarmonyOS input and audio without desktop SDL3")
+elseif (NOT YUZU_USE_BUNDLED_SDL3)
     if (NOT WIN32)
         # Yuzu itself needs: Atomic Audio Events Joystick Haptic Sensor Threads Timers
         # Since 2.0.18 Atomic+Threads required for HIDAPI/libusb (see https://github.com/libsdl-org/SDL/issues/5095)
@@ -179,7 +181,7 @@ endif()
 
 # Normalize SDL3 link target across package variants.
 # Some SDL3 packages export only SDL3::SDL3-shared or SDL3::SDL3-static.
-if (NOT TARGET SDL3::SDL3)
+if (EGLANTINE_USE_SDL3 AND NOT TARGET SDL3::SDL3)
     if (TARGET SDL3::SDL3-shared)
         add_library(SDL3::SDL3 ALIAS SDL3::SDL3-shared)
     elseif (TARGET SDL3::SDL3-static)
@@ -318,12 +320,13 @@ if (ANDROID AND ARCHITECTURE_arm64)
     AddJsonPackage(libadrenotools)
 endif()
 
-AddJsonPackage(gamemode)
-
-if (gamemode_ADDED)
-    add_library(gamemode INTERFACE)
-    target_include_directories(gamemode INTERFACE ${gamemode_SOURCE_DIR}/lib)
-    add_library(gamemode::headers ALIAS gamemode)
+if (ENABLE_QT)
+    AddJsonPackage(gamemode)
+    if (gamemode_ADDED)
+        add_library(gamemode INTERFACE)
+        target_include_directories(gamemode INTERFACE ${gamemode_SOURCE_DIR}/lib)
+        add_library(gamemode::headers ALIAS gamemode)
+    endif()
 endif()
 
 # Breakpad

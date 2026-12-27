@@ -197,7 +197,20 @@ Result KPageTableBase::InitializeForKernel(bool is_64_bit, KVirtualAddress start
 Result KPageTableBase::InitializeForProcess(Svc::CreateProcessFlag as_type, bool enable_aslr, bool enable_das_merge, bool from_back, KMemoryManager::Pool pool, KProcessAddress code_address, size_t code_size, KSystemResource* system_resource, KResourceLimit* resource_limit, Core::Memory::Memory& memory, KProcessAddress aslr_space_start, u64 program_id) {
     const size_t as_width = GetAddressSpaceWidth(as_type);
     const KProcessAddress start = 0;
-    const KProcessAddress end = (1ULL << as_width);
+    KProcessAddress end = (1ULL << as_width);
+#if defined(__OHOS__) && defined(HAS_NCE)
+    size_t native_window{};
+    if (aslr_space_start != 0 && Settings::IsNceEnabled()) {
+        const auto limit = m_system.DeviceMemory().buffer.VirtualSize();
+        R_UNLESS(as_width == 39 && GetInteger(aslr_space_start) < limit && limit <= (1ULL << 39),
+                 ResultOutOfMemory);
+        native_window = limit - GetInteger(aslr_space_start);
+        R_UNLESS(native_window >= (1ULL << 36), ResultOutOfMemory);
+        end = limit;
+        R_UNLESS(code_address >= aslr_space_start && code_address < end &&
+                     code_size <= GetInteger(end) - GetInteger(code_address), ResultOutOfMemory);
+    }
+#endif
 
     ASSERT(start <= code_address);
     ASSERT(code_address < code_address + code_size);
@@ -229,9 +242,18 @@ Result KPageTableBase::InitializeForProcess(Svc::CreateProcessFlag as_type, bool
         heap_region_size = GetSpaceSize(KAddressSpaceInfo::Type::Heap);
         stack_region_size = GetSpaceSize(KAddressSpaceInfo::Type::Stack);
         kernel_map_region_size = GetSpaceSize(KAddressSpaceInfo::Type::MapSmall);
+#if defined(__OHOS__) && defined(HAS_NCE)
+        if (native_window && native_window < (1ULL << 38)) {
+            alias_region_size = std::min(alias_region_size, native_window / 4);
+            kernel_map_region_size = std::min(kernel_map_region_size, native_window / 4);
+        }
+#endif
         m_code_region_start = m_address_space_start + aslr_space_start +
                               GetSpaceStart(KAddressSpaceInfo::Type::Map39Bit);
         m_code_region_end = m_code_region_start + GetSpaceSize(KAddressSpaceInfo::Type::Map39Bit);
+#if defined(__OHOS__) && defined(HAS_NCE)
+        m_code_region_end = std::min(m_code_region_end, end);
+#endif
         m_alias_code_region_start = m_code_region_start;
         m_alias_code_region_end = m_code_region_end;
         process_code_start = Common::AlignDown(GetInteger(code_address), RegionAlignment);
@@ -278,9 +300,14 @@ Result KPageTableBase::InitializeForProcess(Svc::CreateProcessFlag as_type, bool
 
     if (is_64bit_as && (as_type & Svc::CreateProcessFlag::EnableAliasRegionExtraSize)
         != Svc::CreateProcessFlag{0} && alias_region_size) {
-        const size_t address_space_size = (GetInteger(end) - GetInteger(start));
+        const size_t address_space_size = 1ULL << as_width;
 
-        const size_t alias_region_extra_size = address_space_size >> 3;
+        size_t alias_region_extra_size = address_space_size >> 3;
+#if defined(__OHOS__) && defined(HAS_NCE)
+        if (native_window && native_window < (1ULL << 38)) {
+            alias_region_extra_size = native_window / 8;
+        }
+#endif
         alias_region_size += alias_region_extra_size;
 
         m_alias_region_extra_size = alias_region_extra_size;
@@ -299,6 +326,14 @@ Result KPageTableBase::InitializeForProcess(Svc::CreateProcessFlag as_type, bool
         stack_rnd = KSystemControl::GenerateRandomRange(0, remaining_size / RegionAlignment) * RegionAlignment;
         kmap_rnd = KSystemControl::GenerateRandomRange(0, remaining_size / RegionAlignment) * RegionAlignment;
     }
+#ifdef __OHOS__
+    if (!enable_aslr && aslr_space_start == 0 && as_width == 39 && Settings::IsFastmemEnabled() &&
+        m_system.DeviceMemory().buffer.VirtualBasePointer() && remaining_size >= RegionAlignment * 3) {
+        stack_rnd = RegionAlignment;
+        alias_rnd = RegionAlignment * 2;
+        kmap_rnd = RegionAlignment * 3;
+    }
+#endif
 
     m_alias_region_start = alloc_start + alias_rnd;
     m_alias_region_end = m_alias_region_start + alias_region_size;

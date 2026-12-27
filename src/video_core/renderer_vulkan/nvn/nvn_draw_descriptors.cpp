@@ -11,11 +11,13 @@
 #include <tuple>
 #include <unordered_map>
 
+#include <boost/container/small_vector.hpp>
 #include <fmt/format.h>
 
 #include "common/boot_counter.h"
 #include "common/frame_stats.h"
 #include "common/logging.h"
+#include "common/scope_exit.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "video_core/buffer_cache/raw_coverage.h"
 #include "video_core/nvn/shader/nvn_handle_program.h"
@@ -1183,6 +1185,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
             }
         }
         const bool use_private_copy = (overlaps && !flush_inline_to_pool) || misaligned;
+        const u64 storage_alignment = uniform ? 1 : impl.device.GetStorageBufferAlignment();
+        const u64 prefix = binding.address & (storage_alignment - 1);
         if (cs_mode != CostSplit::Mode::Count) [[unlikely]] {
             CostSplitNote(uniform ? CostSplit::Data::Uniform : CostSplit::Data::Storage, ref, size,
                           use_private_copy);
@@ -1192,8 +1196,10 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 host->HostUnsupported("Draw", "storage buffer under an inline uniform update");
             }
             u8* pointer = nullptr;
-            const BufferRef copy = AllocArena(size, 256, &pointer);
+            const BufferRef copy = AllocArena(size + prefix, (std::max<u64>)(256, storage_alignment),
+                                               &pointer);
             if (copy.buffer) {
+                pointer += prefix;
                 if (snapshot_range != UniformSnapshotView::npos) {
                     std::memcpy(pointer, usnap.Bytes(snapshot_range, binding.address), size);
                 } else {
@@ -1213,7 +1219,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                     update.data + (begin - update.address), end - begin);
                     }
                 }
-                return VkDescriptorBufferInfo{copy.buffer, copy.offset, size};
+                return VkDescriptorBufferInfo{copy.buffer, copy.offset + prefix, size};
             }
         }
         if (snapshot_range != UniformSnapshotView::npos) {
@@ -1231,7 +1237,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         if (graphics && !write && !unsized && !ref.direct_imported &&
             ref.pool->backing == Pool::Backing::Mirror) {
             if (const BufferRef copy = TryCopyMirrorRangeToArena(
-                    *ref.pool, ref.pool_offset, binding.address, size, uniform ? 256 : 64);
+                    *ref.pool, ref.pool_offset, binding.address, size,
+                    uniform ? 256 : (std::max<u64>)(64, storage_alignment), prefix);
                 copy.buffer) {
                 if (cs_mode != CostSplit::Mode::Count) [[unlikely]] {
                     CostSplitNote(uniform ? CostSplit::Data::Uniform : CostSplit::Data::Storage,
@@ -2606,6 +2613,41 @@ bool DrawContext::PushPlan(PipelineBase& pipe, DrawPlan& plan, VkPipelineBindPoi
     const bool use_template = scratch_template_ok;
     if ((!use_template && scratch_writes.empty()) || !pipe.set_layout) {
         return true;
+    }
+    const VkDeviceSize alignment = impl.device.GetStorageBufferAlignment();
+    boost::container::small_vector<std::pair<size_t, VkDeviceSize>, 4> prefixes;
+    SCOPE_EXIT {
+        for (const auto& [index, prefix] : prefixes) {
+            auto& info = scratch_buffers[index];
+            info.offset += prefix;
+            if (info.range != VK_WHOLE_SIZE) {
+                info.range -= prefix;
+            }
+        }
+    };
+    if (alignment > 1 && !scratch_buffers.empty()) {
+        size_t index = 0;
+        for (const auto& binding : pipe.descriptors.bindings) {
+            if (binding.kind == VC::DescriptorKind::UniformBuffer) {
+                index += binding.count;
+            } else if (binding.kind == VC::DescriptorKind::StorageBuffer) {
+                for (u32 i = 0; i < binding.count; ++i) {
+                    auto& info = scratch_buffers[index++];
+                    const VkDeviceSize prefix = info.offset & (alignment - 1);
+                    if (prefix == 0) {
+                        continue;
+                    }
+                    if (info.range != VK_WHOLE_SIZE) {
+                        if (info.range > impl.device.GetMaxStorageBufferRange() - prefix) {
+                            return false;
+                        }
+                        info.range += prefix;
+                    }
+                    prefixes.emplace_back(index - 1, prefix);
+                    info.offset -= prefix;
+                }
+            }
+        }
     }
     const bool need_sigs =
         (track && (!use_template || !scratch_views.empty())) || !pipe.push_descriptors;

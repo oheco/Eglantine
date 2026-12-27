@@ -349,7 +349,8 @@ bool SparseBacking::Attach(Context::Impl& impl, const Storage& s, const char*& r
         return false;
     }
     const VkSparseImageFormatProperties& props = color->formatProperties;
-    if ((props.flags & VK_SPARSE_IMAGE_FORMAT_SINGLE_MIPTAIL_BIT) != 0) {
+    if (s.layers > 1 && color->imageMipTailFirstLod < s.levels &&
+        (props.flags & VK_SPARSE_IMAGE_FORMAT_SINGLE_MIPTAIL_BIT) != 0) {
         reason = "the mip tail is shared by the layers";
         return false;
     }
@@ -1066,7 +1067,7 @@ bool SparseBacking::Prepare(Context::Impl& impl, const Storage& s, Uploads& uplo
     bool queued = false;
     if (!image_binds.empty() || !opaque_binds.empty()) {
         impl.FlushSubmitBatch();
-        if (impl.mario_kart_world) {
+        if (impl.mario_kart_world && !impl.device.GetModelName().starts_with("Maleoon")) {
             CompactSparseImageBinds(image_binds, granule_x_, granule_y_);
         }
         const VkSparseImageMemoryBindInfo image_info{

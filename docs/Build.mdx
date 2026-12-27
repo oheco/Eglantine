@@ -27,6 +27,8 @@ For the optional [ScarletNX CPU backend](./user/Performance#scarletnx-cpu-backen
 The experimental targets are Linux and Windows (MinGW UCRT) on x86-64 and ARM64, Windows (MSVC) and FreeBSD on x86-64, and macOS on ARM64. Put Clang, Clang++ and GNU `patch` (or `gpatch`) on PATH. For MSVC builds, use Ninja in a Visual Studio developer shell with LLVM's `clang.exe` and `clang++.exe` available. The Windows release build compiles with clang-cl (Visual Studio's LLVM component) against the MSVC ABI. Clang also builds the pinned C recompiler for the MSVC ABI. Run `build/bin/tests "[scarletnx],[cpu-backend]"` in a test build.
 
 Read the [Dependencies](./Deps) guide for platform requirements. Android has a [separate build process](./build/Android).
+For the native ARM64 port, follow [HarmonyOS](./build/HarmonyOS) and the
+[Star Tide guest build](./build/HarmonyOS-guest).
 
 ## Dependencies
 

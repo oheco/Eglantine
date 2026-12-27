@@ -1,0 +1,10 @@
+cmake_minimum_required(VERSION 3.31)
+project(ohos_cmake_smoke LANGUAGES CXX)
+if(CMAKE_CROSSCOMPILING OR NOT CMAKE_SYSTEM_NAME STREQUAL "HarmonyOS" OR
+   NOT CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64" OR NOT CMAKE_GENERATOR STREQUAL "Ninja")
+    message(FATAL_ERROR "Expected a native HarmonyOS ARM64 Ninja configuration")
+endif()
+message(STATUS "Native ${CMAKE_SYSTEM} ${CMAKE_SYSTEM_PROCESSOR}; ${CMAKE_ROOT}")
+add_executable(smoke main.cpp)
+target_compile_features(smoke PRIVATE cxx_std_20)
+set_target_properties(smoke PROPERTIES CXX_EXTENSIONS OFF)

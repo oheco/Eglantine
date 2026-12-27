@@ -69,6 +69,7 @@ artifacts
 /install*
 vulkansdk*.exe
 *.tar.zst
+!/tpr/ohos/boost-1.92.0.tar.zst
 
 # Build-time generated external sources
 externals/generated

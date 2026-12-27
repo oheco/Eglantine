@@ -214,55 +214,48 @@ constexpr std::size_t page_table_const_size = 1 << page_table_const_bits;
 constexpr std::size_t page_table_const_mask = (1 << page_table_const_bits) - 1;
 
 template<std::size_t bitsize>
-void EmitDetectMisalignedVAddr(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::XReg Xaddr, const SharedLabel& fallback) {
+void EmitCheckPageTableAddress(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::XReg Xaddr, const SharedLabel& fallback) {
     static_assert(bitsize == 8 || bitsize == 16 || bitsize == 32 || bitsize == 64 || bitsize == 128);
 
-    if (bitsize == 8 || (ctx.conf.detect_misaligned_access_via_page_table & bitsize) == 0) {
+    const auto address_bits = ctx.conf.page_table_address_space_bits;
+    const u64 upper_mask = ctx.conf.silently_mirror_page_table || address_bits == 64 ? 0 : ~u64{0} << address_bits;
+    const bool check_alignment = bitsize != 8 && (ctx.conf.detect_misaligned_access_via_page_table & bitsize) != 0;
+    if (check_alignment && ctx.conf.only_detect_misalignment_via_page_table_on_page_boundary) {
+        const u64 bounds_mask = upper_mask | page_table_const_mask;
+        if (bounds_mask == ~u64{0}) {
+            code.CMP(Xaddr, page_table_const_size - bitsize / 8);
+        } else {
+            code.AND(Xscratch0, Xaddr, bounds_mask);
+            code.CMP(Xscratch0, page_table_const_size - bitsize / 8);
+        }
+        code.B(HI, *fallback);
         return;
     }
 
-    if (!ctx.conf.only_detect_misalignment_via_page_table_on_page_boundary) {
-        const u64 align_mask = []() -> u64 {
-            switch (bitsize) {
-            case 16:
-                return 0b1;
-            case 32:
-                return 0b11;
-            case 64:
-                return 0b111;
-            case 128:
-                return 0b1111;
-            default:
-                UNREACHABLE();
-            }
-        }();
-
-        code.TST(Xaddr, align_mask);
+    const u64 mask = upper_mask | (check_alignment ? bitsize / 8 - 1 : 0);
+    if (mask != 0) {
+        code.TST(Xaddr, mask);
         code.B(NE, *fallback);
-    } else {
-        code.AND(Xscratch0, Xaddr, page_table_const_mask);
-        code.CMP(Xscratch0, page_table_const_size - bitsize / 8);
-        code.B(HI, *fallback);
     }
 }
 
 template<std::size_t bitsize>
 std::pair<oaknut::XReg, oaknut::XReg> InlinePageTableEmitVAddrLookup(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::XReg Xaddr, const SharedLabel& fallback) {
     const std::size_t valid_page_index_bits = ctx.conf.page_table_address_space_bits - page_table_const_bits;
-    const std::size_t unused_top_bits = 64 - ctx.conf.page_table_address_space_bits;
 
-    EmitDetectMisalignedVAddr<bitsize>(code, ctx, Xaddr, fallback);
+    EmitCheckPageTableAddress<bitsize>(code, ctx, Xaddr, fallback);
 
-    if (ctx.conf.silently_mirror_page_table || unused_top_bits == 0) {
-        code.UBFX(Xscratch0, Xaddr, page_table_const_bits, valid_page_index_bits);
+    if (valid_page_index_bits == 0) {
+        code.LDR(Xscratch0, Xpagetable);
     } else {
-        code.LSR(Xscratch0, Xaddr, page_table_const_bits);
-        code.TST(Xscratch0, u64(~u64(0)) << valid_page_index_bits);
-        code.B(NE, *fallback);
+        code.UBFX(Xscratch0, Xaddr, page_table_const_bits, valid_page_index_bits);
+        if (ctx.conf.page_table_log2_stride == 3) {
+            code.LDR(Xscratch0, Xpagetable, Xscratch0, oaknut::IndexExt::LSL, 3);
+        } else {
+            code.LSL(Xscratch0, Xscratch0, ctx.conf.page_table_log2_stride);
+            code.LDR(Xscratch0, Xpagetable, Xscratch0);
+        }
     }
-
-    code.LSL(Xscratch0, Xscratch0, ctx.conf.page_table_log2_stride);
-    code.LDR(Xscratch0, Xpagetable, Xscratch0);
 
     if (ctx.conf.page_table_marked_bit) {
         code.TST(Xscratch0, 1ULL << *ctx.conf.page_table_marked_bit);
@@ -273,7 +266,8 @@ std::pair<oaknut::XReg, oaknut::XReg> InlinePageTableEmitVAddrLookup(oaknut::Cod
         code.AND(Xscratch0, Xscratch0, ctx.conf.page_table_pointer_mask);
     }
 
-    if (ctx.conf.page_table_sign_extension) {
+    if (ctx.conf.page_table_sign_extension &&
+        (ctx.conf.page_table_pointer_mask == 0 || std::bit_width(ctx.conf.page_table_pointer_mask) > *ctx.conf.page_table_sign_extension)) {
         code.SBFM(Xscratch0, Xscratch0, 0, *ctx.conf.page_table_sign_extension);
     }
 
@@ -374,6 +368,7 @@ CodePtr EmitMemoryStr(oaknut::CodeGenerator& code, int value_idx, oaknut::XReg X
             break;
         case 128:
             code.DMB(oaknut::BarrierOp::ISH);
+            fastmem_location = code.xptr<CodePtr>();
             code.STR(oaknut::QReg{value_idx}, Xscratch0);
             code.DMB(oaknut::BarrierOp::ISH);
             break;
@@ -508,7 +503,7 @@ inline bool ShouldExt32(EmitContext& ctx) {
 }
 
 template<std::size_t bitsize>
-std::pair<oaknut::XReg, oaknut::XReg> FastmemEmitVAddrLookup(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::XReg Xaddr, const SharedLabel& fallback) {
+std::pair<oaknut::XReg, oaknut::XReg> FastmemEmitVAddrLookup(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::XReg Xaddr, const SharedLabel& fallback, [[maybe_unused]] bool ordered) {
     if (ctx.conf.fastmem_address_space_bits == 64 || ShouldExt32(ctx)) {
         return std::make_pair(Xfastmem, Xaddr);
     }
@@ -518,6 +513,33 @@ std::pair<oaknut::XReg, oaknut::XReg> FastmemEmitVAddrLookup(oaknut::CodeGenerat
         return std::make_pair(Xfastmem, Xscratch0);
     }
 
+#if defined(__OHOS__)
+    if constexpr (bitsize != 8) {
+        const auto width = ctx.conf.fastmem_address_space_bits;
+        if (width <= page_table_const_bits) {
+            if ((u64{1} << width) < bitsize / 8) {
+                code.B(*fallback);
+            } else {
+                code.CMP(Xaddr, (u64{1} << width) - bitsize / 8);
+                code.B(HI, *fallback);
+                if (ordered) {
+                    code.TST(Xaddr, bitsize / 8 - 1);
+                    code.B(NE, *fallback);
+                }
+            }
+            return std::make_pair(Xfastmem, Xaddr);
+        }
+        if (ordered) {
+            code.TST(Xaddr, (~u64{0} << width) | (bitsize / 8 - 1));
+            code.B(NE, *fallback);
+            return std::make_pair(Xfastmem, Xaddr);
+        }
+        code.AND(Xscratch0, Xaddr, (~u64{0} << width) | page_table_const_mask);
+        code.CMP(Xscratch0, page_table_const_size - bitsize / 8);
+        code.B(HI, *fallback);
+        return std::make_pair(Xfastmem, Xaddr);
+    }
+#endif
     code.LSR(Xscratch0, Xaddr, ctx.conf.fastmem_address_space_bits);
     code.CBNZ(Xscratch0, *fallback);
     return std::make_pair(Xfastmem, Xaddr);
@@ -541,7 +563,7 @@ void FastmemEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::In
 
     SharedLabel fallback = GenSharedLabel(), end = GenSharedLabel();
 
-    const auto [Xbase, Xoffset] = FastmemEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback);
+    const auto [Xbase, Xoffset] = FastmemEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback, ordered);
     const auto fastmem_location = EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered, ShouldExt32(ctx));
 
     ctx.deferred_emits.emplace_back([&code, &ctx, inst, marker, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, fastmem_location] {
@@ -591,7 +613,7 @@ void FastmemEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::I
 
     SharedLabel fallback = GenSharedLabel(), end = GenSharedLabel();
 
-    const auto [Xbase, Xoffset] = FastmemEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback);
+    const auto [Xbase, Xoffset] = FastmemEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback, ordered);
     const auto fastmem_location = EmitMemoryStr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered, ShouldExt32(ctx));
 
     ctx.deferred_emits.emplace_back([&code, &ctx, inst, marker, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, fastmem_location] {

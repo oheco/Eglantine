@@ -58,7 +58,7 @@ if (ANDROID)
         drivers/android.h)
 
     target_link_libraries(input_common PRIVATE android)
-else()
+elseif (EGLANTINE_USE_SDL3)
     target_sources(input_common PRIVATE
         drivers/joycon.cpp
         drivers/joycon.h
@@ -102,7 +102,7 @@ endif()
 create_target_directory_groups(input_common)
 target_link_libraries(input_common PUBLIC hid_core PRIVATE common Boost::headers)
 
-if (ENABLE_RENHDRUM AND NOT ANDROID)
+if (ENABLE_RENHDRUM AND NOT ANDROID AND EGLANTINE_USE_SDL3)
     target_compile_definitions(input_common PRIVATE ENABLE_RENHDRUM)
     target_include_directories(input_common PRIVATE ${PROJECT_SOURCE_DIR}/externals/renhdrum)
     if (RENHDRUM_SDL_PATCHES)

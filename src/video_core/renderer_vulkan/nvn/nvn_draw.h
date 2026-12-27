@@ -335,7 +335,7 @@ public:
 
     [[nodiscard]] BufferRef AllocArena(u64 size, u64 alignment, u8** pointer);
     [[nodiscard]] BufferRef TryCopyMirrorRangeToArena(Pool& pool, u64 pool_offset, u64 address,
-                                                      u64 size, u64 alignment);
+                                                      u64 size, u64 alignment, u64 prefix = 0);
 
     enum class ShadowPolicy { Flush, Defer, Ignore };
     bool ResolveBuffer(u64 address, u64 size, bool write, BufferRef& out,

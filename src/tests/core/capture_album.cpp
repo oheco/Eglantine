@@ -27,7 +27,9 @@ TEST_CASE("The capture album skips invalid filenames and keeps valid screenshots
         if (fs::is_directory(previous, error)) {
             Common::FS::SetEdenPath(album_path, previous);
         } else {
+            const auto shader = Common::FS::GetEdenPath(Common::FS::EdenPath::ShaderDir);
             Common::FS::SetAppDirectory({});
+            Common::FS::SetEdenPath(Common::FS::EdenPath::ShaderDir, shader);
         }
         fs::remove_all(directory, error);
     };

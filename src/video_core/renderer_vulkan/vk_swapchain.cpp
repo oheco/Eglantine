@@ -34,14 +34,19 @@ VkResult SwapchainError(VkResult result, const char* operation) {
 }
 
 VkSurfaceFormatKHR ChooseSwapSurfaceFormat(vk::Span<VkSurfaceFormatKHR> formats) {
+#ifdef __OHOS__
+    constexpr VkFormat preferred = VK_FORMAT_R8G8B8A8_UNORM;
+#else
+    constexpr VkFormat preferred = VK_FORMAT_B8G8R8A8_UNORM;
+#endif
     if (formats.size() == 1 && formats[0].format == VK_FORMAT_UNDEFINED) {
         VkSurfaceFormatKHR format;
-        format.format = VK_FORMAT_B8G8R8A8_UNORM;
+        format.format = preferred;
         format.colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
         return format;
     }
     const auto& found = std::find_if(formats.begin(), formats.end(), [](const auto& format) {
-        return format.format == VK_FORMAT_B8G8R8A8_UNORM &&
+        return format.format == preferred &&
                format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
     });
     return found != formats.end() ? *found : formats[0];
@@ -248,7 +253,7 @@ VkResult Swapchain::CreateSwapchain(const VkSurfaceCapabilitiesKHR& capabilities
         swapchain_ci.imageFormat,
         VK_FORMAT_B8G8R8A8_UNORM,
         VK_FORMAT_B8G8R8A8_SRGB,
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__OHOS__)
         VK_FORMAT_R8G8B8A8_UNORM,
         VK_FORMAT_R8G8B8A8_SRGB,
 #endif
@@ -288,7 +293,9 @@ VkResult Swapchain::CreateSwapchain(const VkSurfaceCapabilitiesKHR& capabilities
         return VK_ERROR_INITIALIZATION_FAILED;
     }
     image_count = static_cast<u32>(images.size());
-#ifdef __ANDROID__
+#if defined(__OHOS__)
+    image_view_format = swapchain_ci.imageFormat;
+#elif defined(__ANDROID__)
     image_view_format = VK_FORMAT_R8G8B8A8_UNORM;
 #else
     image_view_format = VK_FORMAT_B8G8R8A8_UNORM;

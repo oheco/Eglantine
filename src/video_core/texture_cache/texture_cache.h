@@ -1046,7 +1046,7 @@ void TextureCache<P>::ReplaceAttachmentFeedbackViews(std::span<ImageViewInOut> v
                 const auto& resolution = Settings::values.resolution_info;
                 const auto copies = MakeShrinkImageCopies(
                     shadow.info, image.info, SubresourceBase{}, rescaled ? resolution.up_scale : 1,
-                    rescaled ? resolution.down_shift : 0);
+                    rescaled ? resolution.down_shift : 0, rescaled ? resolution.down_divisor : 1);
                 const bool had_scaled = shadow.HasScaled();
                 runtime.CopyImage(shadow, image, copies, true);
                 if (!had_scaled && shadow.HasScaled()) {
@@ -1396,16 +1396,11 @@ void TextureCache<P>::UpdateRenderTargets(bool is_clear) {
     for (size_t index = 0; index < NUM_RT; ++index) {
         render_targets.draw_buffers[index] = static_cast<u8>(maxwell3d->regs.rt_control.Map(index));
     }
-    u32 up_scale = 1;
-    u32 down_shift = 0;
-    if (is_rescaling) {
-        up_scale = Settings::values.resolution_info.up_scale;
-        down_shift = Settings::values.resolution_info.down_shift;
-    }
-    render_targets.size = Extent2D{
-        (maxwell3d->regs.surface_clip.width * up_scale) >> down_shift,
-        (maxwell3d->regs.surface_clip.height * up_scale) >> down_shift,
+    const auto& clip = maxwell3d->regs.surface_clip;
+    const auto scale_extent = [this](u32 value) {
+        return is_rescaling ? Settings::values.resolution_info.ScaleUp(value) : value;
     };
+    render_targets.size = Extent2D{scale_extent(clip.width), scale_extent(clip.height)};
     render_targets.is_rescaled = is_rescaling;
 
     if (render_targets != previous_render_targets) {
@@ -3406,7 +3401,8 @@ u64 TextureCache<P>::GetScaledImageSizeBytes(const ImageBase& image) {
     const u64 down_shift = static_cast<u64>(Settings::values.resolution_info.down_shift +
                                             Settings::values.resolution_info.down_shift);
     const u64 image_size_bytes = (std::max<u64>)(image.guest_size_bytes, image.unswizzled_size_bytes);
-    const u64 tentative_size = (image_size_bytes * scale_up) >> down_shift;
+    const u64 divisor = Settings::values.resolution_info.down_divisor;
+    const u64 tentative_size = ((image_size_bytes * scale_up) >> down_shift) / (divisor * divisor);
     const u64 fitted_size = Common::AlignUp(tentative_size, 1024);
     return fitted_size;
 }
@@ -4115,7 +4111,8 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
             const SubresourceBase base = new_image.TryFindBase(overlap.gpu_addr).value();
             const u32 up_scale = can_rescale ? resolution.up_scale : 1;
             const u32 down_shift = can_rescale ? resolution.down_shift : 0;
-            auto copies = MakeShrinkImageCopies(new_info, overlap.info, base, up_scale, down_shift);
+            auto copies = MakeShrinkImageCopies(new_info, overlap.info, base, up_scale, down_shift,
+                                                 can_rescale ? resolution.down_divisor : 1);
             if (overlap.info.num_samples != new_image.info.num_samples) {
                 bool preserved_clear = false;
                 if constexpr (requires { runtime.PreserveDepthClear(new_image, overlap); }) {

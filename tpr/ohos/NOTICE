@@ -1,0 +1,220 @@
+Additional notices for the HarmonyOS port of Eglantine
+
+Eglantine 1.1.0-ohos.1, modified for HarmonyOS on 2026-12-27.
+The emulator is distributed under GPL-3.0-or-later (LICENSE.txt).
+Corresponding source, patches and build scripts:
+https://github.com/oheco/Eglantine/tree/v1.1.0-ohos.1
+For build inputs and instructions to rebuild and relink the emulator,
+including the statically linked FFmpeg libraries (LGPL-2.1-or-later), see
+docs/HarmonyOS.mdx in the distribution or docs/build/HarmonyOS.mdx in the
+source tree. FFmpeg license texts are in licenses/ffmpeg/.
+
+Distribution paths below are relative to the command-line package root or
+to entry/src/main/resources/rawfile/ in the application project. Source
+paths are relative to the tagged source tree above.
+
+FUKKO by Vortex727 (https://github.com/Vortex727/FUKKO)
+VTX-HLE by Vortex727 (https://github.com/Vortex727/FUKKO)
+See vtx-hle/NOTICE and the project license for the emulator code.
+
+MIT-licensed portions
+
+nxnative (https://github.com/seedds/nxnative)
+Copyright (c) 2026 seedds (nxnative)
+
+NVN uniform snapshots and texture layout
+Copyright (c) 2026 jhaizhou (d2r_gfx)
+Copyright (c) 2026 MacNativeGames contributors
+
+DirectXTex, BC7Encode.hlsl (https://github.com/microsoft/DirectXTex)
+Copyright (c) Microsoft Corporation.
+
+CityHash (src/common/cityhash.cpp and cityhash.h)
+Copyright 2011 Google, Inc.
+
+Fixed-point arithmetic (src/common/fixed_point.h)
+Copyright 2015 Evan Teran
+
+Dynarmic mcl headers (src/dynarmic/src/dynarmic/mcl)
+Copyright 2022 merryhime
+
+Mii raw data, CDMA, Host1x sync manager and texture cache utilities
+Copyright Ryujinx Team and Contributors
+
+amiitool (src/core/hle/service/nfc/common/amiibo_crypto.cpp)
+Copyright 2017 socram8888/amiitool
+
+Turing macro definitions (src/video_core/macro_turing.h)
+Copyright © 2022 Collabora Ltd.
+
+SMAA textures and shader
+Copyright 2013 Jorge Jimenez (jorge@iryoku.com)
+Copyright 2013 Jose I. Echevarria (joseignacioechevarria@gmail.com)
+Copyright 2013 Belen Masia (bmasia@unizar.es)
+Copyright 2013 Fernando Navarro (fernandn@microsoft.com)
+Copyright 2013 Diego Gutierrez (diegog@unizar.es)
+
+Prefix scan shader (queries_prefix_scan_sum_nosubgroups.comp)
+Copyright 2015 Graham Sellers, Richard Wright Jr. and Nicholas Haemel
+
+ScaleForce shader (opengl_present_scaleforce.frag)
+Copyright 2020 BreadFish64
+
+stb_dxt
+Copyright fabian "ryg" giesen
+
+stb_image, stb_image_resize and stb_image_write (MIT alternative)
+Copyright (c) 2017 Sean Barrett
+
+RenderDoc application header (externals/renderdoc/renderdoc_app.h)
+Copyright (c) 2015-2026 Baldur Karlsson
+
+Suffix sorting code in zbic's src/zstd.c
+Copyright (c) 2003-2008 Yuta Mori All Rights Reserved.
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+BSD-3-Clause portions
+
+Sirit 1.0.5 C++ sources and headers under src and include
+Copyright (c) 2019 sirit
+Copyright (c) 2021 sirit
+
+Bit fields and vector math (src/common/bit_field.h and vector_math.h)
+Copyright 2014 Tony Wasserka
+Copyright 2014 Dolphin Emulator Project
+
+SGSR1 mobile fragment shaders
+Copyright (c) 2025, Qualcomm Innovation Center, Inc. All rights reserved.
+
+BSD 3-Clause License
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+BSD-2-Clause portions
+
+Red-black trees (src/common/tree.h)
+Copyright 2002 Niels Provos <provos@citi.umich.edu>
+
+Time zone code (externals/tz/tz/tz.cpp and tz.h)
+Copyright 2023 yuzu Emulator Project
+Copyright 1996 Arthur David Olson
+
+BSD 2-Clause License
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Zstandard and zbic
+
+The Zstandard files offering a choice of BSD-style terms or GPLv2 are
+used under the BSD terms in licenses/zstd/LICENSE. This includes the
+Zstandard sources in zbic (src/zstd.c, zstd.h and zstd_errors.h), which
+zbic credits to Atmosphere-NX. The zbic Python extension is not linked.
+Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+Copyright (c) Yann Collet - Meta Platforms, Inc
+Copyright (c) 2016 Tino Reichardt
+All rights reserved.
+
+Mozilla Public License 2.0
+
+The MPL-covered source portions listed below are available under the
+Mozilla Public License 2.0 at the corresponding source URL above. The
+license is in licenses/MPL-2.0.txt or LICENSES/MPL-2.0.txt in the source.
+
+src/core/arm/nce/instructions.h
+Copyright 2020 Skyline Team and Contributors
+
+externals/bc_decoder/bc_decoder.cpp and bc_decoder.h
+Copyright © 2022 Skyline Team and Contributors (https://github.com/skyline-emu/)
+Copyright 2019 The SwiftShader Authors. All Rights Reserved.
+
+Other source attributions and accompanying license texts
+
+libnx portions of src/core/hle/service/sockets/sfdnsres.cpp (ISC)
+Copyright 2017-2018 libnx Authors
+See licenses/libnx-core/LICENSE.
+
+FidelityFX FSR (MIT)
+Copyright (c) 2021 Advanced Micro Devices, Inc. All rights reserved.
+See licenses/FidelityFX-FSR/license.txt.
+
+FidelityFX SDK (MIT)
+Copyright (C) 2024 Advanced Micro Devices, Inc.
+See licenses/FidelityFX-SDK/LICENSE.txt.
+
+ASTC decoder (src/video_core/textures/astc.cpp, Apache-2.0)
+Copyright 2016 The University of North Carolina at Chapel Hill
+See licenses/Apache-2.0.txt.
+
+NVN texture layout adapted from deko3d (Zlib)
+Copyright (C) 2018-2020 fincs (deko3d)
+See licenses/Zlib.txt.
+
+Container hashing (src/common/container_hash.h, BSL-1.0)
+Copyright 2005-2014 Daniel James
+Copyright 2016 Austin Appleby
+See licenses/BSL-1.0.txt.
+
+Alignment utilities (src/common/alignment.h, CC0-1.0)
+Copyright 2014 Jannik Vogel <email@jannikvogel.de>
+See licenses/CC0-1.0.txt.

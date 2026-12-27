@@ -94,12 +94,18 @@ Services::Services(std::shared_ptr<SM::ServiceManager>& sm, Core::System& system
             LOG_ERROR(Service, "Deterministic mode: server {} did not start in 5 s", name);
         }
     };
-    const auto start_audio_vi = [&] {
-        kernel.RunOnHostCoreProcess("audio", [&system] { Audio::LoopProcess(system); }).detach();
-        kernel.RunOnHostCoreProcess("vi", [&, token] { VI::LoopProcess(system, token); }).detach();
+    const auto start_host = [&](std::string name, auto entry) {
+        auto thread = kernel.RunOnHostCoreProcess(std::move(name), std::move(entry));
+#ifdef __OHOS__
+        m_host_threads.emplace_back(std::move(thread));
+#else
+        thread.detach();
+#endif
     };
+    const auto start_audio = [&] { start_host("audio", [&system] { Audio::LoopProcess(system); }); };
+    const auto start_vi = [&] { start_host("vi", [&system, token] { VI::LoopProcess(system, token); }); };
     if (!ordered_start) {
-        kernel.RunOnHostCoreProcess("audio", [&system] { Audio::LoopProcess(system); }).detach();
+        start_audio();
     }
     for (auto const& e : std::vector<std::pair<std::string_view, void (*)(Core::System&)>>{
         {"FS",         &FileSystem::LoopProcess},
@@ -108,22 +114,19 @@ Services::Services(std::shared_ptr<SM::ServiceManager>& sm, Core::System& system
         {"bsdsocket",  &Sockets::LoopProcess},
     }) {
         auto started = std::make_shared<Common::Event>();
-        kernel
-            .RunOnHostCoreProcess(std::string(e.first),
-                                  [&system, f = e.second, started, ordered_start] {
-                                      if (ordered_start) {
-                                          ServerManager::SetThreadStartSignal(started);
-                                      }
-                                      f(system);
-                                      if (ordered_start) {
-                                          ServerManager::SetThreadStartSignal(nullptr);
-                                      }
-                                  })
-            .detach();
+        start_host(std::string(e.first), [&system, f = e.second, started, ordered_start] {
+            if (ordered_start) {
+                ServerManager::SetThreadStartSignal(started);
+            }
+            f(system);
+            if (ordered_start) {
+                ServerManager::SetThreadStartSignal(nullptr);
+            }
+        });
         wait_started(e.first, *started);
     }
     if (!ordered_start) {
-        kernel.RunOnHostCoreProcess("vi", [&, token] { VI::LoopProcess(system, token); }).detach();
+        start_vi();
     }
     for (auto const& e : std::vector<std::pair<std::string_view, void (*)(Core::System&)>>{
         {"sm",         &SM::LoopProcess},
@@ -183,7 +186,8 @@ Services::Services(std::shared_ptr<SM::ServiceManager>& sm, Core::System& system
     })
         kernel.RunOnGuestCoreProcess(std::string(e.first), [&system, f = e.second] { f(system); });
     if (ordered_start) {
-        start_audio_vi();
+        start_audio();
+        start_vi();
     }
 }
 

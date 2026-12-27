@@ -72,6 +72,13 @@ void WindowAdaptPass::Draw(const Device& device, RasterizerVulkan& rasterizer, S
         layer_it++;
     }
 
+#ifdef __OHOS__
+    const bool full_cover = !configs.empty() && configs.front().blending == Tegra::BlendMode::Opaque &&
+                            layout.screen.left == 0 && layout.screen.top == 0 &&
+                            layout.screen.right == render_area.width && layout.screen.bottom == render_area.height;
+#else
+    constexpr bool full_cover = false;
+#endif
     scheduler.Record([=](vk::CommandBuffer cmdbuf) {
         const f32 bg_red = Settings::values.bg_red.GetValue() / 255.0f;
         const f32 bg_green = Settings::values.bg_green.GetValue() / 255.0f;
@@ -95,7 +102,9 @@ void WindowAdaptPass::Draw(const Device& device, RasterizerVulkan& rasterizer, S
         };
 
         BeginRenderPass(cmdbuf, renderpass, host_framebuffer, render_area);
-        cmdbuf.ClearAttachments({clear_attachment}, {clear_rect});
+        if (!full_cover) {
+            cmdbuf.ClearAttachments({clear_attachment}, {clear_rect});
+        }
 
         for (size_t i = 0; i < layer_count; i++) {
             cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, graphics_pipelines[i]);

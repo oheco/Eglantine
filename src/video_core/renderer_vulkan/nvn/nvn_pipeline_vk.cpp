@@ -10,8 +10,10 @@
 #include <fmt/format.h>
 
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
+#include "video_core/host_shaders/nvn_discard_store_vert_spv.h"
 #include "video_core/nvn/shader/nvn_driver_layout.h"
 #include "video_core/renderer_vulkan/nvn/nvn_bindless.h"
+#include "video_core/renderer_vulkan/nvn/nvn_discard_store.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_impl.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 
@@ -395,7 +397,7 @@ void PipelineCache::Impl::FillStages(PipelineBase& pipeline,
 std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
     const GraphicsFixedState& state, const RenderPassKey& targets,
     const std::array<const StageArtifact*, GRAPHICS_STAGE_COUNT>& stages,
-    const std::shared_ptr<ShaderSet>& gpl_set, Assembly mode) {
+    const std::shared_ptr<ShaderSet>& libraries, Assembly mode) {
     try {
         auto pipeline = std::make_shared<GraphicsPipeline>();
         pipeline->render_pass = GetRenderPass(targets);
@@ -415,6 +417,43 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
                                       VK_SHADER_STAGE_FRAGMENT_BIT}
                  : VkShaderStageFlags{VK_SHADER_STAGE_ALL_GRAPHICS};
         pipeline->descriptors = MergeLayouts(ordered);
+        const auto* vertex = stages[STAGE_VERTEX];
+        std::optional<DiscardStore> replay;
+        if (vertex && (vertex->record->layout.stores_raw_global_memory ||
+                       std::ranges::any_of(vertex->record->layout.bindings,
+                                           [](const auto& b) { return b.is_written; }))) {
+            const auto features = device.GetPhysical().GetFeatures();
+            if (!features.vertexPipelineStoresAndAtomics) {
+                if (mode == Assembly::WarmParts) {
+                    return nullptr;
+                }
+                VkPhysicalDeviceShaderDrawParametersFeatures draw_parameters{
+                    .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES,
+                };
+                VkPhysicalDeviceFeatures2 queried{
+                    .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+                    .pNext = &draw_parameters,
+                };
+                device.GetPhysical().GetFeatures2(queried);
+                if (features.fragmentStoresAndAtomics && draw_parameters.shaderDrawParameters &&
+                    state.rasterizer_discard && !state.primitive_restart && targets.samples == 1 &&
+                    (state.topology == 0 || state.topology == 4) && !vertex->record->attributes_read &&
+                    std::ranges::count_if(stages, [](const auto* s) { return s != nullptr; }) == 1) {
+                    replay = TranslateDiscardStore(vertex->record->spirv, pipeline->descriptors);
+                }
+                if (!replay) {
+                    NoteIssue("pipeline: vertex storage writes require device support or a supported "
+                              "discard-only storage program");
+                    return nullptr;
+                }
+                pipeline->discard_store = true;
+                pipeline->discard_store_per_instance = replay->per_instance;
+                for (auto& binding : pipeline->descriptors.bindings) {
+                    binding.stage_mask = 1u << STAGE_FRAGMENT;
+                }
+            }
+        }
+        const auto gpl_set = replay ? nullptr : libraries;
         const std::shared_ptr<const SharedPipelineLayout> layout =
             CreateLayoutObjects(pipeline->descriptors, false, push_stages);
         if (gpl_set) {
@@ -431,6 +470,15 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
             .requiredSubgroupSize = GuestWarpSize,
         };
         bool has_tessellation = false;
+        if (replay) {
+            modules.push_back(BuildShader(device, NVN_DISCARD_STORE_VERT_SPV));
+            stage_infos.push_back({
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                .stage = VK_SHADER_STAGE_VERTEX_BIT,
+                .module = *modules.back(),
+                .pName = "main",
+            });
+        }
         for (const StageArtifact* stage : ordered) {
             if (stage == nullptr) {
                 continue;
@@ -443,7 +491,8 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
             if (gpl_set) {
                 module = *gpl_set->modules[record.stage]->module;
             } else {
-                const VkResult status = BuildShader(device, record.spirv, modules.emplace_back());
+                const auto& spirv = replay ? replay->fragment : record.spirv;
+                const VkResult status = BuildShader(device, spirv, modules.emplace_back());
                 if (status != VK_SUCCESS) {
                     ++stat_failures;
                     NoteIssue(fmt::format("pipeline: Vulkan rejected graphics shader {:016x}: {}",
@@ -452,7 +501,8 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
                 }
                 module = *modules.back();
             }
-            const VkShaderStageFlagBits vk_stage = VkStageOf(record.stage);
+            const VkShaderStageFlagBits vk_stage =
+                replay ? VK_SHADER_STAGE_FRAGMENT_BIT : VkStageOf(record.stage);
             const bool guest_warp = record.layout.requires_guest_warp &&
                                     device.IsExtSubgroupSizeControlSupported() &&
                                     device.IsGuestWarpSizeSupported(vk_stage);
@@ -467,16 +517,17 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
             });
         }
         u32 viewport_count = 1;
-        if ((flags & Disk::SHADER_STORES_VIEWPORT_INDEX) != 0 && device.SupportsMultiViewport()) {
+        if (!replay && (flags & Disk::SHADER_STORES_VIEWPORT_INDEX) != 0 &&
+            device.SupportsMultiViewport()) {
             viewport_count = std::min<u32>(MAX_VIEWPORTS, device.GetMaxViewports());
         }
-        const StageArtifact* const vertex = stages[STAGE_VERTEX];
         const StageArtifact* const fragment = stages[STAGE_FRAGMENT];
         pipeline->viewport_count = viewport_count;
         pipeline->attributes_read = vertex != nullptr ? vertex->record->attributes_read : 0;
         pipeline->color_outputs_written =
             fragment != nullptr ? fragment->record->outputs_written : 0;
-        pipeline->dynamic_vertex_input = !mesh && vertex_input_mode == VertexInputMode::Dynamic;
+        pipeline->dynamic_vertex_input =
+            !mesh && !replay && vertex_input_mode == VertexInputMode::Dynamic;
         pipeline->mesh = mesh;
         u32 color_attachment_count = 0;
         for (u32 slot = 0; slot < MAX_COLOR_TARGETS; ++slot) {
@@ -485,7 +536,7 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
             }
         }
         pipeline->color_attachment_count = color_attachment_count;
-        if (options.dedup_dynamic_state) {
+        if (!replay && options.dedup_dynamic_state) {
             pipeline->dynamic_fixed = dynamic_caps.fixed;
             pipeline->dynamic_polygon_mode = dynamic_caps.fixed && dynamic_caps.polygon_mode;
             pipeline->dynamic_depth_clamp = dynamic_caps.fixed && dynamic_caps.depth_clamp;
@@ -525,12 +576,35 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
                 .color_outputs_written = pipeline->color_outputs_written,
                 .has_tessellation = has_tessellation,
                 .mesh = mesh,
-                .vertex_input = vertex_input_mode,
+                .vertex_input = replay ? VertexInputMode::Static : vertex_input_mode,
                 .dynamic_fixed = pipeline->dynamic_fixed,
                 .dynamic_blend = pipeline->dynamic_blend,
                 .dynamic_alpha_to_coverage = pipeline->dynamic_alpha_to_coverage,
             },
             description, issues);
+        if (replay) {
+            static constexpr VkViewport viewport{0, 0, 1, 1, 0, 1};
+            static constexpr VkRect2D scissor{{0, 0}, {1, 1}};
+            description.ci.pDynamicState = nullptr;
+            description.input_assembly.topology = VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
+            description.input_assembly.primitiveRestartEnable = VK_FALSE;
+            description.viewport.pViewports = &viewport;
+            description.viewport.pScissors = &scissor;
+            description.rasterization = {
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+                .polygonMode = VK_POLYGON_MODE_FILL,
+                .cullMode = VK_CULL_MODE_NONE,
+                .lineWidth = 1.0f,
+            };
+            description.depth_stencil = {
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+            };
+            description.sample_mask = ~0u;
+            description.color_blend.logicOpEnable = VK_FALSE;
+            for (auto& attachment : description.blend_attachments) {
+                attachment = {};
+            }
+        }
         for (const std::string& issue : issues) {
             NoteIssue(issue);
         }

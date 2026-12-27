@@ -59,6 +59,7 @@ set(SHADER_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/fxaa.vert
     ${CMAKE_CURRENT_SOURCE_DIR}/nvn_alias_transfer.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/nvn_counter.comp
+    ${CMAKE_CURRENT_SOURCE_DIR}/nvn_discard_store.vert
     ${CMAKE_CURRENT_SOURCE_DIR}/nvn_mesh_indirect.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/nvn_mesh_indirect.vert
     ${CMAKE_CURRENT_SOURCE_DIR}/nvn_mesh_indirect.frag

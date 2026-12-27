@@ -1,0 +1,5 @@
+{
+  "name": "entry",
+  "version": "1.1.0",
+  "dependencies": { "libeglantine_host.so": "file:./src/main/cpp/types/libeglantine_host" }
+}

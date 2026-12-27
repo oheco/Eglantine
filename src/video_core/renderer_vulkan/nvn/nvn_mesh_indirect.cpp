@@ -106,6 +106,9 @@ MeshIndirectGpu::MeshIndirectGpu(const Device& device_) : device{device_} {
             .basePipelineIndex = 0,
         },
         VK_NULL_HANDLE);
+    if (!device.GetPhysical().GetFeatures().vertexPipelineStoresAndAtomics) {
+        return;
+    }
     const std::array<VkDescriptorSetLayoutBinding, 3> graphics_bindings{{
         {
             .binding = 0,
@@ -361,8 +364,11 @@ bool MeshIndirectGpu::RecordGraphicsConvert(vk::CommandBuffer cmd, VkRenderPass 
                                             u32 colors, VkSampleCountFlagBits samples,
                                             VkBuffer source, u64 source_offset, u32 stride,
                                             u32 draws, u32 dimensions, u32 max_groups,
-                                            VkBuffer destination, u64 destination_offset,
-                                            VkBuffer parameters, u64 parameters_offset) {
+                                             VkBuffer destination, u64 destination_offset,
+                                             VkBuffer parameters, u64 parameters_offset) {
+    if (!graphics_pipeline_layout) {
+        return false;
+    }
     VkPipeline pipeline_handle{};
     try {
         pipeline_handle = GraphicsPipelineFor(render_pass, colors, samples);

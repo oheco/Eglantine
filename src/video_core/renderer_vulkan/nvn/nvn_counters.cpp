@@ -44,6 +44,7 @@ constexpr u32 SLOT_QUERY_RESULT = 40;
 constexpr u32 MODE_FOLD = 2;
 constexpr u32 MODE_RESOLVE = 3;
 constexpr u32 MODE_CONDITIONS = 4;
+constexpr u32 MODE_RESOLVE_WITH_AVAILABILITY = 5;
 constexpr u32 PROGRAM_WORDS = CounterEngine::RESOLVE_CHUNK_EVENTS * 2 / 32;
 static_assert(CounterEngine::MAX_CONDITION_BATCH <= PROGRAM_WORDS * 32,
               "one mode bit per batched condition");
@@ -446,7 +447,9 @@ void CounterEngine::ResolveBatch(vk::CommandBuffer cmd, CounterFlight& flight, C
     }
     ASSERT_MSG(batch.events.size() <= CounterBatch::MAX_EVENTS, "counter batch of {} events",
                batch.events.size());
-    const u32 query_bytes = static_cast<u32>(batch.queries.size() * sizeof(u64));
+    const bool with_availability = device.GetModelName().starts_with("Maleoon");
+    const u32 query_stride = with_availability ? 2 * sizeof(u64) : sizeof(u64);
+    const u32 query_bytes = static_cast<u32>(batch.queries.size() * query_stride);
     const u32 report_bytes = static_cast<u32>(batch.reports.size() * sizeof(u64));
     const u32 area = AllocateArea(seq, query_bytes + report_bytes);
     const u32 reports_area = area + query_bytes;
@@ -462,8 +465,9 @@ void CounterEngine::ResolveBatch(vk::CommandBuffer cmd, CounterFlight& flight, C
                 ++run;
             }
             cmd.CopyQueryPoolResults(*flight.blocks[first.block].occlusion, first.slot, run,
-                                     *scratch, area + i * sizeof(u64), sizeof(u64),
-                                     VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
+                                     *scratch, area + i * query_stride, query_stride,
+                                     VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT |
+                                         (with_availability ? VK_QUERY_RESULT_WITH_AVAILABILITY_BIT : 0));
             i += run;
         }
         Barrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
@@ -476,7 +480,7 @@ void CounterEngine::ResolveBatch(vk::CommandBuffer cmd, CounterFlight& flight, C
                 VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
     }
     ResolveConstants constants{};
-    constants.mode = MODE_RESOLVE;
+    constants.mode = with_availability ? MODE_RESOLVE_WITH_AVAILABILITY : MODE_RESOLVE;
     constants.accumulator = (queue % MAX_QUEUES) * ACCUMULATOR_STRIDE / 4;
     cmd.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline);
     cmd.BindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline_layout, 0, descriptor_sets[0],
@@ -486,7 +490,7 @@ void CounterEngine::ResolveBatch(vk::CommandBuffer cmd, CounterFlight& flight, C
     for (size_t first = 0; first < batch.events.size(); first += RESOLVE_CHUNK_EVENTS) {
         const size_t count =
             (std::min)(batch.events.size() - first, static_cast<size_t>(RESOLVE_CHUNK_EVENTS));
-        constants.base = (area + queries_before * static_cast<u32>(sizeof(u64))) / 4;
+        constants.base = (area + queries_before * query_stride) / 4;
         constants.out = (reports_area + reports_before * static_cast<u32>(sizeof(u64))) / 4;
         constants.count = static_cast<u32>(count);
         constants.program.fill(0);
@@ -589,21 +593,51 @@ u64 CounterEngine::TicksToNanoseconds(u64 ticks) {
         clock_map.Map(gpu_ns, static_cast<s64>(VideoCommon::Nvn::GuestClockNanoseconds())));
 }
 
+void CounterEngine::CollectSegment(CounterFlight& flight) {
+    const auto& logical = device.GetLogical();
+    for (size_t i = flight.collected_ticks.size(); i < flight.timestamps.size(); ++i) {
+        const auto query = flight.timestamps[i].query;
+        u64 ticks{};
+        if (timestamp_mask != 0) {
+            vk::Check(logical.GetQueryResults(*flight.blocks[query.block].timestamp, query.slot, 1,
+                                              sizeof(ticks), &ticks, sizeof(ticks),
+                                              VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT));
+        }
+        flight.collected_ticks.push_back(ticks);
+    }
+    std::scoped_lock lock{block_mutex};
+    for (auto& block : flight.blocks) {
+        block.occlusion_used = 0;
+        block.timestamp_used = 0;
+        free_blocks.push_back(std::move(block));
+    }
+    flight.blocks.clear();
+}
+
 void CounterEngine::Complete(CounterFlight& flight, VideoCommon::Nvn::GuestMemory* memory,
                              VideoCommon::Nvn::FrameReportClock& report_clock) {
     const bool legacy =
         VideoCommon::Nvn::CurrentTimestampMode() == VideoCommon::Nvn::TimestampMode::Legacy;
     const bool switch2 = Settings::CurrentProgramIsSwitch2();
     const auto clock = Settings::values.gpu_clock.GetValue();
-    for (TimestampReport& report : flight.timestamps) {
+    for (size_t i = 0; i < flight.timestamps.size(); ++i) {
+        auto& report = flight.timestamps[i];
         u64 field = 0;
         if (legacy) {
             field = VideoCommon::Nvn::LegacyReportField();
         } else {
             u64 ticks = 0;
-            const VkResult result = device.GetLogical().GetQueryResults(
-                *flight.blocks[report.query.block].timestamp, report.query.slot, 1, sizeof(ticks),
-                &ticks, sizeof(ticks), VK_QUERY_RESULT_64_BIT);
+            VkResult result = VK_SUCCESS;
+            if (i < flight.collected_ticks.size()) {
+                ticks = flight.collected_ticks[i];
+                if (!timestamp_mask) {
+                    result = VK_NOT_READY;
+                }
+            } else {
+                result = device.GetLogical().GetQueryResults(
+                    *flight.blocks[report.query.block].timestamp, report.query.slot, 1, sizeof(ticks),
+                    &ticks, sizeof(ticks), VK_QUERY_RESULT_64_BIT);
+            }
             const u64 guest_ns = result == VK_SUCCESS ? TicksToNanoseconds(ticks)
                                                       : VideoCommon::Nvn::GuestClockNanoseconds();
             field = switch2 ? report_clock.Map(guest_ns, clock)
@@ -616,6 +650,7 @@ void CounterEngine::Complete(CounterFlight& flight, VideoCommon::Nvn::GuestMemor
         }
     }
     flight.timestamps.clear();
+    flight.collected_ticks.clear();
     for (TimestampReport& report : flight.traced_samples) {
         u64 count = 0;
         if (report.host) {

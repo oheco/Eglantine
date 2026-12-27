@@ -1016,6 +1016,7 @@ private:
     size_t submitted_segments{0};
     std::chrono::steady_clock::time_point piece_start{std::chrono::steady_clock::now()};
     u32 ops_since_check{0};
+    u32 folded_queries{0};
     u64 records_replayed{0};
     u64 records_at_piece{0};
     bool resumed_wait{false};
@@ -1053,6 +1054,7 @@ private:
 
 void Recorder::BeginSegment(bool keep_shadows) {
     in_segment_end = false;
+    folded_queries = 0;
     Segment segment;
     segment.raw = impl.AcquireCommandBuffer();
     flight.command_buffers.push_back(segment.raw);
@@ -6660,6 +6662,7 @@ void Recorder::FoldOcclusion() {
         return;
     }
     impl.counters_engine->FoldOcclusion(Cmd(), Counters(), *occlusion, queue_index, flight.seq);
+    ++folded_queries;
     occlusion.reset();
     MarkWritten(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
                 VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
@@ -8739,6 +8742,24 @@ void Recorder::WaitForSegment(u64 value) {
 }
 
 void Recorder::MaybeSubmitEarly() {
+    const bool profile_full = flight.gpu_prof &&
+                              records_replayed - records_at_piece >= flight.gpu_prof->OpSegmentLimit();
+    const bool queries_full = folded_queries >= CounterEngine::BLOCK_QUERIES &&
+                              impl.device.GetModelName().starts_with("Maleoon");
+    if ((profile_full || queries_full) && !finished && !condition_open &&
+        (profile_full || !draw.PassOpen()) && !draw.HasInlineUpdates() && !draw.HasPendingClears()) {
+        WaitForSegment(SubmitForWait());
+        if (flight.gpu_prof) {
+            flight.gpu_prof->CollectSegment();
+        }
+        if (flight.counters && impl.counters_engine) {
+            impl.counters_engine->CollectSegment(*flight.counters);
+        }
+        BeginSegment();
+        records_at_piece = records_replayed;
+        piece_start = std::chrono::steady_clock::now();
+        return;
+    }
     const Debug::Config& config = Debug::Get();
     if (config.early_interval_us == 0 || !impl.options.early_submit || finished) {
         return;

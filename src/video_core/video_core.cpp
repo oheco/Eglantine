@@ -47,6 +47,10 @@ namespace VideoCore {
 
 void CreateGPU(std::optional<Tegra::GPU>& gpu, Core::Frontend::EmuWindow& emu_window, Core::System& system) {
     Settings::UpdateRescalingInfo();
+#ifdef __OHOS__
+    Settings::TranslateNx2ResolutionInfo(Settings::values.nx2_render_target.GetValue(), false,
+                                         Settings::values.resolution_info);
+#endif
 
     const auto nvdec_value = Settings::values.nvdec_emulation.GetValue();
     const bool use_nvdec = nvdec_value != Settings::NvdecEmulation::Off;

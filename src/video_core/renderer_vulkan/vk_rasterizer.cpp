@@ -335,7 +335,8 @@ VkViewport GetViewportState(const Device& device, const Maxwell& regs, size_t in
     return viewport;
 }
 
-VkRect2D GetScissorState(const Maxwell& regs, size_t index, u32 up_scale = 1, u32 down_shift = 0) {
+VkRect2D GetScissorState(const Maxwell& regs, size_t index, u32 up_scale = 1, u32 down_shift = 0,
+                         u32 down_divisor = 1) {
     const auto& src = regs.scissor_test[index];
     VkRect2D scissor{};
     const auto scale_up = [&](s32 value) -> s32 {
@@ -343,6 +344,10 @@ VkRect2D GetScissorState(const Maxwell& regs, size_t index, u32 up_scale = 1, u3
             return 0U;
         }
         const s32 upset = value * up_scale;
+        if (down_divisor != 1) {
+            const s32 scaled = (upset >> down_shift) / static_cast<s32>(down_divisor);
+            return value < 0 ? std::min<s32>(scaled, -1) : std::max<s32>(scaled, 1);
+        }
         s32 acumm = 0;
         if ((up_scale >> down_shift) == 0) {
             acumm = upset % 2;
@@ -2379,8 +2384,10 @@ void RasterizerVulkan::Clear(u32 layer_count) {
     default_scissor.extent.height = (std::numeric_limits<s32>::max)();
 
     VkClearRect clear_rect{
-        .rect = regs.clear_control.use_scissor ? GetScissorState(regs, 0, up_scale, down_shift)
-                                               : default_scissor,
+        .rect = regs.clear_control.use_scissor
+                    ? GetScissorState(regs, 0, up_scale, down_shift, texture_cache.IsRescaling()
+                            ? Settings::values.resolution_info.down_divisor : 1)
+                    : default_scissor,
         .baseArrayLayer = regs.clear_surface.layer,
         .layerCount = layer_count,
     };
@@ -4562,24 +4569,11 @@ void RasterizerVulkan::UpdateScissorsState(Tegra::Engines::Maxwell3D::Regs& regs
         up_scale = Settings::values.resolution_info.up_scale;
         down_shift = Settings::values.resolution_info.down_shift;
     }
-    const std::array scissor_list{
-        GetScissorState(regs, 0, up_scale, down_shift),
-        GetScissorState(regs, 1, up_scale, down_shift),
-        GetScissorState(regs, 2, up_scale, down_shift),
-        GetScissorState(regs, 3, up_scale, down_shift),
-        GetScissorState(regs, 4, up_scale, down_shift),
-        GetScissorState(regs, 5, up_scale, down_shift),
-        GetScissorState(regs, 6, up_scale, down_shift),
-        GetScissorState(regs, 7, up_scale, down_shift),
-        GetScissorState(regs, 8, up_scale, down_shift),
-        GetScissorState(regs, 9, up_scale, down_shift),
-        GetScissorState(regs, 10, up_scale, down_shift),
-        GetScissorState(regs, 11, up_scale, down_shift),
-        GetScissorState(regs, 12, up_scale, down_shift),
-        GetScissorState(regs, 13, up_scale, down_shift),
-        GetScissorState(regs, 14, up_scale, down_shift),
-        GetScissorState(regs, 15, up_scale, down_shift),
-    };
+    const u32 down_divisor = texture_cache.IsRescaling() ? Settings::values.resolution_info.down_divisor : 1;
+    std::array<VkRect2D, Maxwell::NumViewports> scissor_list{};
+    for (size_t i = 0; i < scissor_list.size(); ++i) {
+        scissor_list[i] = GetScissorState(regs, i, up_scale, down_shift, down_divisor);
+    }
     scheduler.Record([this, scissor_list](vk::CommandBuffer cmdbuf) {
         const u32 num_scissors = std::min<u32>(device.GetMaxViewports(), Maxwell::NumViewports);
         const vk::Span<VkRect2D> scissors(scissor_list.data(), num_scissors);

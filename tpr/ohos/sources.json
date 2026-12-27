@@ -1,0 +1,52 @@
+{
+  "boost": {
+    "archive": "boost-1.92.0.tar.zst",
+    "url": "https://github.com/eden-emulator/ext-boost/releases/download/1.92.0/boost-1.92.0.tar.zst",
+    "sha256": "a03f75d1f0fca2e325c36252ace4987ac155f70adb642c56fba47dfefbc4804f",
+    "license": "BSL-1.0",
+    "notice": "boost-1.92.0/LICENSE_1_0.txt"
+  },
+  "fmt": {
+    "archive": "fmt-12.1.0.tar.gz",
+    "url": "https://github.com/fmtlib/fmt/archive/12.1.0.tar.gz",
+    "sha256": "ea7de4299689e12b6dddd392f9896f08fb0777ac7168897a244a6d6085043fea",
+    "license": "MIT",
+    "notice": "fmt-12.1.0/LICENSE"
+  },
+  "oaknut": {
+    "archive": "oaknut-2.0.3.tar.gz",
+    "url": "https://github.com/eden-emulator/oaknut/archive/v2.0.3.tar.gz",
+    "sha256": "8c77e9343c4ae86510e179f5ea0649e8a40f5a4916b63c0763868ecb0a4f753f",
+    "license": "MIT",
+    "notice": "oaknut-2.0.3/LICENSE",
+    "patch": "oaknut-wx.patch"
+  },
+  "vulkan-headers": {
+    "archive": "Vulkan-Headers-1.4.345.tar.gz",
+    "url": "https://github.com/KhronosGroup/Vulkan-Headers/archive/v1.4.345.tar.gz",
+    "sha256": "99e19205df172c33229f18b5574c9258bc73ea229ec7d6b04daa357b2430f6c8",
+    "license": "Apache-2.0 OR MIT",
+    "notice": "Vulkan-Headers-1.4.345/LICENSE.md"
+  },
+  "vulkan-utility-libraries": {
+    "archive": "Vulkan-Utility-Libraries-1.4.345.tar.gz",
+    "url": "https://github.com/KhronosGroup/Vulkan-Utility-Libraries/archive/v1.4.345.tar.gz",
+    "sha256": "5c0854bafdab3789f154612b15f2cd90bddedd7d6d1e399c9720b5fc58686893",
+    "license": "Apache-2.0",
+    "notice": "Vulkan-Utility-Libraries-1.4.345/LICENSE.md"
+  },
+  "vulkan-memory-allocator": {
+    "archive": "VulkanMemoryAllocator-3.3.0.tar.gz",
+    "url": "https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/archive/v3.3.0.tar.gz",
+    "sha256": "c4f6bbe6b5a45c2eb610ca9d231158e313086d5b1a40c9922cb42b597419b14e",
+    "license": "MIT",
+    "notice": "VulkanMemoryAllocator-3.3.0/LICENSE.txt"
+  },
+  "catch2": {
+    "archive": "catch2-3.13.0.tar.gz",
+    "url": "https://github.com/catchorg/Catch2/archive/v3.13.0.tar.gz",
+    "sha256": "650795f6501af514f806e78c554729847b98db6935e69076f36bb03ed2e985ef",
+    "license": "BSL-1.0",
+    "notice": "Catch2-3.13.0/LICENSE.txt"
+  }
+}

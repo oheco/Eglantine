@@ -1,0 +1,7 @@
+#!/usr/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+set -eu
+command_path=$(realpath "$0")
+root=$(dirname "$(dirname "$command_path")")
+exec python3 -I "$root/libexec/run.py" "$@"

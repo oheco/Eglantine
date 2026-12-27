@@ -540,6 +540,24 @@ Id ImageGatherSubpixelOffset(EmitContext& ctx, const IR::TextureInstInfo& info, 
     }
 }
 
+#ifdef __OHOS__
+Id OffsetGatherCoords(EmitContext& ctx, const IR::TextureInstInfo& info, const IR::Value& index,
+                      Id coords, Id offset) {
+    const Id image = TextureImage(ctx, info, index);
+    const bool array = info.type == TextureType::ColorArray2D;
+    const Id size = ctx.OpImageQuerySizeLod(ctx.U32[array ? 3 : 2], image, ctx.u32_zero_value);
+    const Id extent = array ? ctx.OpVectorShuffle(ctx.U32[2], size, size, 0, 1) : size;
+    const Id delta = ctx.OpFDiv(ctx.F32[2], ctx.OpConvertSToF(ctx.F32[2], offset),
+                               ctx.OpConvertUToF(ctx.F32[2], extent));
+    if (array) {
+        const Id uv = ctx.OpVectorShuffle(ctx.F32[2], coords, coords, 0, 1);
+        return ctx.OpCompositeConstruct(ctx.F32[3], ctx.OpFAdd(ctx.F32[2], uv, delta),
+                                        ctx.OpCompositeExtract(ctx.F32[1], coords, 2));
+    }
+    return ctx.OpFAdd(ctx.F32[2], coords, delta);
+}
+#endif
+
 void AddOffsetToCoordinates(EmitContext& ctx, const IR::TextureInstInfo& info, Id& coords,
                             Id offset) {
     if (!Sirit::ValidId(offset)) {
@@ -756,6 +774,12 @@ Id EmitImageGather(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id 
         const Id texture{Texture(ctx, info, index)};
         const Id component{ctx.Const(info.gather_component)};
         const Id color{GatherDynamicPtp(ctx, is_integer, result_type, offset, offset2, [&](Id tap_offset) {
+#ifdef __OHOS__
+            if (info.type == TextureType::Color2D || info.type == TextureType::ColorArray2D) {
+                const Id adjusted = OffsetGatherCoords(ctx, info, index, coords, tap_offset);
+                return Decorate(ctx, inst, ctx.OpImageGather(result_type, texture, adjusted, component));
+            }
+#endif
             return Decorate(ctx, inst,
                             ctx.OpImageGather(result_type, texture, coords, component,
                                               spv::ImageOperandsMask::Offset,
@@ -782,6 +806,12 @@ Id EmitImageGatherDref(EmitContext& ctx, IR::Inst* inst, const IR::Value& index,
     if (IsDynamicPtp(inst, offset, offset2)) {
         const Id texture{Texture(ctx, info, index)};
         const Id color{GatherDynamicPtp(ctx, is_integer, result_type, offset, offset2, [&](Id tap_offset) {
+#ifdef __OHOS__
+            if (info.type == TextureType::Color2D || info.type == TextureType::ColorArray2D) {
+                const Id adjusted = OffsetGatherCoords(ctx, info, index, coords, tap_offset);
+                return Decorate(ctx, inst, ctx.OpImageDrefGather(result_type, texture, adjusted, dref));
+            }
+#endif
             return Decorate(ctx, inst,
                             ctx.OpImageDrefGather(result_type, texture, coords, dref,
                                                   spv::ImageOperandsMask::Offset,

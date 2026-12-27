@@ -106,7 +106,7 @@ void Layer::ConfigureDraw(const Device& device, PresentPushConstants* out_push_c
         (framebuffer.layer_stack_mask & Service::Nvnflinger::LayerStackBit(
                                             Service::Nvnflinger::LayerStackId::Recording)) == 0;
 
-    RefreshResources(device, framebuffer);
+    RefreshResources(device, framebuffer, !use_accelerated);
     SetAntiAliasPass(device);
 #ifdef HAS_RESHADE
     SetPostProcessPass(device, is_applet);
@@ -204,7 +204,6 @@ void Layer::CreateStagingBuffer(const Device& device, const Tegra::FramebufferCo
 
 void Layer::CreateRawImages(const Device& device, const Tegra::FramebufferConfig& framebuffer) {
     const auto format = GetFormat(framebuffer);
-    resource_ticks.resize(image_count);
     raw_images.resize(image_count);
     raw_image_views.resize(image_count);
 
@@ -215,20 +214,23 @@ void Layer::CreateRawImages(const Device& device, const Tegra::FramebufferConfig
     }
 }
 
-void Layer::RefreshResources(const Device& device, const Tegra::FramebufferConfig& framebuffer) {
-    if (framebuffer.width == raw_width && framebuffer.height == raw_height &&
-        framebuffer.pixel_format == pixel_format && !raw_images.empty()) {
-        return;
+void Layer::RefreshResources(const Device& device, const Tegra::FramebufferConfig& framebuffer,
+                             bool needs_upload) {
+    if (framebuffer.width != raw_width || framebuffer.height != raw_height ||
+        framebuffer.stride != raw_stride || framebuffer.pixel_format != pixel_format ||
+        resource_ticks.empty()) {
+        ReleaseRawImages();
+        resource_ticks.assign(image_count, 0);
+        raw_width = framebuffer.width;
+        raw_height = framebuffer.height;
+        raw_stride = framebuffer.stride;
+        pixel_format = framebuffer.pixel_format;
+        anti_alias.emplace<std::monostate>();
     }
-
-    raw_width = framebuffer.width;
-    raw_height = framebuffer.height;
-    pixel_format = framebuffer.pixel_format;
-    anti_alias.emplace<std::monostate>();
-
-    ReleaseRawImages();
-    CreateStagingBuffer(device, framebuffer);
-    CreateRawImages(device, framebuffer);
+    if (needs_upload && raw_images.empty()) {
+        CreateStagingBuffer(device, framebuffer);
+        CreateRawImages(device, framebuffer);
+    }
 }
 
 void Layer::SetAntiAliasPass(const Device& device) {
@@ -300,6 +302,7 @@ void Layer::ReleaseRawImages() {
     for (const u64 tick : resource_ticks) {
         scheduler.Wait(tick);
     }
+    raw_image_views.clear();
     raw_images.clear();
     buffer.reset();
 }
@@ -359,19 +362,23 @@ void Layer::UpdateRawImage(const Tegra::FramebufferConfig& framebuffer, size_t i
     const u64 image_offset = GetRawImageOffset(framebuffer, image_index);
 
     const DAddr framebuffer_addr = framebuffer.address + framebuffer.offset;
-    const u8* const host_ptr = device_memory.GetPointer<u8>(framebuffer_addr);
 
     constexpr u32 block_height_log2 = 4;
     const u32 bytes_per_pixel = GetBytesPerPixel(framebuffer);
     const u64 linear_size{GetSizeInBytes(framebuffer)};
     const u64 tiled_size{Tegra::Texture::CalculateSize(
         true, bytes_per_pixel, framebuffer.stride, framebuffer.height, 1, block_height_log2, 0)};
-    if (host_ptr) {
-        Tegra::Texture::UnswizzleTexture(
-            mapped_span.subspan(image_offset, linear_size), std::span(host_ptr, tiled_size),
-            bytes_per_pixel, framebuffer.width, framebuffer.height, 1, block_height_log2, 0, 1, framebuffer.native_tiling);
-        buffer.Flush();
+    const u8* host_ptr = device_memory.GetSpan(framebuffer_addr, tiled_size);
+    if (!host_ptr) {
+        tiled_pixels.resize_destructive(tiled_size);
+        device_memory.ReadBlockUnsafe(framebuffer_addr, tiled_pixels.data(), tiled_size);
+        host_ptr = tiled_pixels.data();
     }
+    Tegra::Texture::UnswizzleTexture(
+        mapped_span.subspan(image_offset, linear_size), std::span(host_ptr, tiled_size),
+        bytes_per_pixel, framebuffer.width, framebuffer.height, 1, block_height_log2, 0, 1,
+        framebuffer.native_tiling);
+    buffer.Flush();
 
     const VkBufferImageCopy copy{
         .bufferOffset = image_offset,

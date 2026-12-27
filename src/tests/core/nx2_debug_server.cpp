@@ -751,11 +751,14 @@ TEST_CASE("NVN draw probe skips by stage hash and takes a census per full frame"
     const std::filesystem::path& directory = temp_dir.Path();
     const std::string dir = Common::FS::ToUTF8String(directory.generic_u8string());
     Probe::ArmDump(0xb0, dir);
+    REQUIRE_FALSE(Probe::DumpRequested(b).has_value());
+    Probe::OnPresent();
     REQUIRE_FALSE(Probe::DumpRequested(a).has_value());
     const auto ticket = Probe::DumpRequested(b);
     REQUIRE(ticket.has_value());
     REQUIRE(ticket->path.starts_with(dir + "/nvn-draw-dump-00000000000000b0-p"));
     REQUIRE(ticket->count == 1);
+    REQUIRE(ticket->ordinal == 0);
     REQUIRE_FALSE(Probe::DumpRequested(b).has_value());
     REQUIRE_FALSE(Probe::Active());
     REQUIRE_FALSE(Probe::GetDump().done);
@@ -878,7 +881,7 @@ TEST_CASE("NVN draw probe dumps the next dispatches of a compute program into on
     REQUIRE(text.find("  000020..00004f: zeros (3 rows)\n") != std::string::npos);
     REQUIRE(text.find("  000050: ef be ad de") != std::string::npos);
 
-    Probe::ArmDump(sky.hash, dir, 99);
+    Probe::ArmDump(sky.hash, dir, Probe::MaxDumpCount + 1);
     REQUIRE(Probe::GetDump().count == Probe::MaxDumpCount);
     Probe::WriteDump(*second, "late\n");
     REQUIRE(Probe::GetDump().written == 0);

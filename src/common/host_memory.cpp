@@ -26,6 +26,10 @@
 #include <unistd.h>
 #include "common/scope_exit.h"
 
+#if defined(__OHOS__)
+#include <boost/icl/interval_map.hpp>
+#include <linux/fs.h>
+#endif
 #if defined(__linux__)
 #include <sys/random.h>
 #elif defined(__APPLE__)
@@ -451,7 +455,45 @@ private:
 #define MAP_NOCORE 0
 #endif
 
-#ifdef ARCHITECTURE_arm64
+#if defined(__OHOS__)
+
+constexpr uintptr_t AddressLimit = 1ULL << 39;
+constexpr uintptr_t DirectStart = 1ULL << 36;
+
+static void* ChooseVirtualBase(size_t virtual_size) {
+    constexpr uintptr_t Hint = DirectStart - PageAlignment;
+    if (virtual_size >= AddressLimit) {
+        errno = ENOMEM;
+        return MAP_FAILED;
+    }
+    for (uintptr_t hint = Hint; hint <= AddressLimit - virtual_size; hint += 4ULL << 30) {
+        void* const result = mmap(reinterpret_cast<void*>(hint), virtual_size, PROT_NONE,
+                                  MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        if (result == MAP_FAILED) {
+            break;
+        }
+        const auto start = reinterpret_cast<uintptr_t>(result);
+        if (start >= Hint && start <= AddressLimit - virtual_size && start % HugePageSize != 0) {
+            return result;
+        }
+        munmap(result, virtual_size);
+    }
+    errno = ENOMEM;
+    return MAP_FAILED;
+}
+
+static bool CanPublishCode() {
+    void* page = mmap(nullptr, PageAlignment, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS,
+                      -1, 0);
+    if (page == MAP_FAILED) {
+        return false;
+    }
+    const bool ready = mprotect(page, PageAlignment, PROT_READ | PROT_EXEC) == 0 &&
+                       mprotect(page, PageAlignment, PROT_READ | PROT_WRITE) == 0;
+    return munmap(page, PageAlignment) == 0 && ready;
+}
+
+#elif defined(ARCHITECTURE_arm64)
 
 static void* ChooseVirtualBase(size_t virtual_size) {
     constexpr uintptr_t Map39BitSize = (1ULL << 39);
@@ -612,15 +654,42 @@ public:
             return false;
         }
 
+#if defined(__OHOS__)
+        if (use_anon) {
+            virtual_base = nullptr;
+            return true;
+        }
+#endif
         virtual_base = virtual_map_base = static_cast<u8*>(ChooseVirtualBase(virtual_size));
+#ifdef __OHOS__
+        if (virtual_size == (1ULL << 38) + HugePageSize) {
+            for (size_t capacity = 1ULL << 37; virtual_base == MAP_FAILED && capacity >= (1ULL << 35);
+                 capacity /= 2) {
+                virtual_size = capacity + HugePageSize;
+                virtual_base = virtual_map_base = static_cast<u8*>(ChooseVirtualBase(virtual_size));
+            }
+        }
+#endif
         if (virtual_base == MAP_FAILED) {
+#if defined(__OHOS__)
+            LOG_WARNING(HW_Memory, "Cannot reserve {:#x} bytes for fastmem, using page tables: {}",
+                        virtual_size, strerror(errno));
+            virtual_base = nullptr;
+            return true;
+#else
             LOG_CRITICAL(HW_Memory, "mmap failed: {}", strerror(errno));
             return false;
+#endif
         }
+#if defined(__OHOS__)
+        const auto address = Common::AlignUp(reinterpret_cast<uintptr_t>(virtual_base), HugePageSize);
+        can_execute = address >= DirectStart && CanPublishCode();
+#else
 #if defined(__linux__)
         madvise(virtual_base, virtual_size, MADV_HUGEPAGE);
 #endif
         free_manager.SetAddressSpace(virtual_base, virtual_size);
+#endif
         return true;
     }
 
@@ -631,11 +700,129 @@ public:
     void* Allocate(size_t size) {
         auto* ptr = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
         if (ptr == MAP_FAILED) {
-            LOG_CRITICAL(HW_Memory, "Failed to allocate fallback buffer with size {:#x}, {}", size, strerror(errno));
+            UNREACHABLE_MSG("Failed to allocate fallback buffer with size {:#x}, {}", size,
+                            strerror(errno));
         }
         return ptr;
     }
 
+#if defined(__OHOS__)
+    bool can_execute{};
+    std::atomic_bool mapping_failed{};
+    uintptr_t direct_base{};
+
+    void Fail(const char* operation, int error) {
+        if (!mapping_failed.exchange(true, std::memory_order_relaxed)) {
+            LOG_ERROR(HW_Memory, "Fastmem {} failed: {}", operation, strerror(error));
+        }
+    }
+
+    bool Normalize(size_t& offset, size_t& length, size_t size, bool reset = false) {
+        if (length == 0 || !virtual_base) {
+            return false;
+        }
+        if (reset && offset == 0 && length == direct_base + size) {
+            length = size;
+        } else if (offset < direct_base || offset % PageAlignment || length % PageAlignment ||
+                   length > SIZE_MAX - offset ||
+                   (direct_base && offset + length > direct_base + size)) {
+            Fail("virtual bounds", EINVAL);
+            return false;
+        } else {
+            offset -= direct_base;
+        }
+        if (offset >= size) {
+            return false;
+        }
+        length = Common::AlignDown(std::min(length, size - offset), PageAlignment);
+        return length != 0;
+    }
+
+    void EnableDirectMappedAddress(uintptr_t address) {
+        std::scoped_lock lock{mapping_mutex};
+        if (!can_execute || (!direct_base && !mapped_regions.empty())) {
+            Fail("direct view setup", EINVAL);
+            return;
+        }
+        direct_base = address;
+    }
+
+    void Map(size_t offset, size_t source, size_t length, MemoryPermission perms) {
+        std::scoped_lock lock{mapping_mutex};
+        const bool write = True(perms & MemoryPermission::Write);
+        const bool execute = direct_base && True(perms & MemoryPermission::Execute);
+        if (write && execute) {
+            Fail("writable code mapping", EPERM);
+            return;
+        }
+        const int flags = (True(perms & MemoryPermission::Read) ? PROT_READ : 0) |
+                          (write ? PROT_WRITE : 0);
+        if (!MapShared(offset, source, length, flags)) {
+            return;
+        }
+        const Interval range{offset, offset + length};
+        code_regions.subtract(range);
+        mapped_regions.set({range, direct_base ? static_cast<s64>(source) - static_cast<s64>(offset)
+                                               : 0});
+        if (execute) {
+            PublishCode(range);
+        }
+    }
+
+    void Unmap(size_t offset, size_t length) {
+        std::scoped_lock lock{mapping_mutex};
+        if (mmap(virtual_base + offset, length, PROT_NONE,
+                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) == MAP_FAILED) {
+            Fail("guard restoration", errno);
+            return;
+        }
+        const Interval range{offset, offset + length};
+        mapped_regions.erase(range);
+        code_regions.subtract(range);
+    }
+
+    void Protect(size_t offset, size_t length, bool read, bool write, bool execute,
+                 bool preserve_code = false) {
+        std::scoped_lock lock{mapping_mutex};
+        const Interval range{offset, offset + length};
+        if (direct_base && execute) {
+            if (write) {
+                Fail("writable code protection", EPERM);
+            } else {
+                PublishCode(range);
+            }
+            return;
+        }
+        const int flags = (read ? PROT_READ : 0) | (write ? PROT_WRITE : 0);
+        if (!code_regions.empty()) {
+            auto [it, end] = code_regions.equal_range(range);
+            if (preserve_code) {
+                size_t cursor = offset;
+                for (; it != end; ++it) {
+                    if (cursor < it->lower()) {
+                        ProtectData({cursor, it->lower()}, flags);
+                    }
+                    cursor = it->upper();
+                }
+                if (cursor < range.upper()) {
+                    ProtectData({cursor, range.upper()}, flags);
+                }
+                return;
+            }
+            for (; it != end; ++it) {
+                const Interval overlap{std::max(offset, it->lower()),
+                                       std::min(offset + length, it->upper())};
+                if (!VisitMappings(overlap, [&](size_t begin, size_t source, size_t bytes) {
+                        return MapShared(begin, source, bytes, flags);
+                    })) {
+                    return;
+                }
+            }
+            code_regions.subtract(range);
+        }
+        ProtectData(range, flags);
+    }
+#else
     void Map(size_t virtual_offset, size_t host_offset, size_t length, MemoryPermission perms) {
         AdjustMap(&virtual_offset, &length);
 
@@ -688,9 +875,10 @@ public:
     void EnableDirectMappedAddress() {
         virtual_base = nullptr;
     }
+#endif
 
     const size_t backing_size;
-    const size_t virtual_size;
+    size_t virtual_size;
 
     u8* backing_base{reinterpret_cast<u8*>(MAP_FAILED)};
     u8* virtual_base{reinterpret_cast<u8*>(MAP_FAILED)};
@@ -714,6 +902,87 @@ private:
         }
     }
 
+#if defined(__OHOS__)
+    using Mappings = boost::icl::interval_map<size_t, s64, boost::icl::partial_enricher>;
+    using Interval = Mappings::interval_type;
+
+    void ProtectData(const Interval& range, int flags) {
+        auto [it, end] = mapped_regions.equal_range(range);
+        for (; it != end; ++it) {
+            const size_t begin = std::max(range.lower(), it->first.lower());
+            const size_t bytes = std::min(range.upper(), it->first.upper()) - begin;
+            if (mprotect(virtual_base + begin, bytes, flags) != 0) {
+                Fail("data protection", errno);
+                return;
+            }
+        }
+    }
+
+    bool MapShared(size_t offset, size_t source, size_t length, int flags) {
+        if (mmap(virtual_base + offset, length, flags, MAP_SHARED | MAP_FIXED, fd,
+                 static_cast<off_t>(source)) == MAP_FAILED) {
+            Fail("shared mapping", errno);
+            return false;
+        }
+        return true;
+    }
+
+    template <typename Visit>
+    bool VisitMappings(const Interval& range, Visit visit) {
+        size_t cursor = range.lower();
+        auto [it, end] = mapped_regions.equal_range(range);
+        for (; it != end; ++it) {
+            if (it->first.lower() > cursor) {
+                break;
+            }
+            const auto source = static_cast<size_t>(static_cast<s64>(cursor) + it->second);
+            const size_t next = std::min(range.upper(), it->first.upper());
+            if (!visit(cursor, source, next - cursor)) {
+                return false;
+            }
+            cursor = next;
+        }
+        if (cursor != range.upper()) {
+            Fail("unmapped code range", EFAULT);
+            return false;
+        }
+        return true;
+    }
+
+    void PublishCode(const Interval& range) {
+        if (!VisitMappings(range, [](size_t, size_t, size_t) { return true; })) {
+            return;
+        }
+        boost::icl::interval_set<size_t> pending;
+        pending.add(range);
+        auto [first, last] = code_regions.equal_range(range);
+        for (; first != last; ++first) {
+            pending.subtract(*first);
+        }
+        for (const auto& part : pending) {
+            u8* const dest = virtual_base + part.lower();
+            const size_t size = part.upper() - part.lower();
+            if (mmap(dest, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED,
+                     -1, 0) == MAP_FAILED) {
+                Fail("private code allocation", errno);
+                return;
+            }
+            VisitMappings(part, [&](size_t offset, size_t source, size_t length) {
+                std::memcpy(virtual_base + offset, backing_base + source, length);
+                return true;
+            });
+            __builtin___clear_cache(reinterpret_cast<char*>(dest),
+                                    reinterpret_cast<char*>(dest + size));
+            if (mprotect(dest, size, PROT_READ | PROT_EXEC) != 0) {
+                const int error = errno;
+                mprotect(dest, size, PROT_NONE);
+                Fail("code publication", error);
+                return;
+            }
+            code_regions.add(part);
+        }
+    }
+#else
     void AdjustMap(size_t* virtual_offset, size_t* length) {
         if (virtual_base != nullptr) {
             return;
@@ -732,9 +1001,16 @@ private:
             *length = (std::min)(intended_end, address_space_end) - *virtual_offset;
         }
     }
+#endif
 
     int fd{-1};
+#if defined(__OHOS__)
+    std::mutex mapping_mutex;
+    Mappings mapped_regions;
+    boost::icl::interval_set<size_t> code_regions;
+#else
     FreeRegionManager free_manager{};
+#endif
 };
 
 #endif
@@ -760,11 +1036,20 @@ HostMemory::HostMemory(size_t backing_size_, size_t virtual_size_)
     backing_base = static_cast<u8*>(mmap(nullptr, backing_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
     virtual_base = nullptr;
 #else
-    impl = std::make_unique<HostMemory::Impl>(AlignUp(backing_size, PageAlignment), AlignUp(virtual_size, PageAlignment) + HugePageSize);
+#if defined(__OHOS__)
+    const size_t window = std::min(virtual_size, AddressLimit);
+#else
+    const size_t window = virtual_size;
+#endif
+    impl = std::make_unique<HostMemory::Impl>(AlignUp(backing_size, PageAlignment),
+                                             AlignUp(window, PageAlignment) + HugePageSize);
     if (impl->Init()) {
         backing_base = impl->backing_base;
         virtual_base = impl->virtual_base;
         if (virtual_base) {
+#ifdef __OHOS__
+            virtual_size = std::min(virtual_size, impl->virtual_size - HugePageSize);
+#endif
             virtual_base = reinterpret_cast<u8*>(Common::AlignUp(uintptr_t(virtual_base), HugePageSize));
             virtual_base_offset = virtual_base - impl->virtual_base;
         }
@@ -796,6 +1081,16 @@ HostMemory& HostMemory::operator=(HostMemory&&) noexcept = default;
 
 void HostMemory::Map(size_t virtual_offset, size_t host_offset, size_t length, MemoryPermission perms, bool separate_heap) {
 #if !(defined(__OPENORBIS__) || defined(__managarm__))
+#if defined(__OHOS__)
+    if (!impl || !impl->Normalize(virtual_offset, length, virtual_size)) {
+        return;
+    }
+    if (host_offset % PageAlignment || host_offset > backing_size ||
+        length > backing_size - host_offset) {
+        impl->Fail("backing bounds", EINVAL);
+        return;
+    }
+#endif
     ASSERT(virtual_offset % PageAlignment == 0);
     ASSERT(host_offset % PageAlignment == 0);
     ASSERT(length % PageAlignment == 0);
@@ -810,6 +1105,11 @@ void HostMemory::Map(size_t virtual_offset, size_t host_offset, size_t length, M
 
 void HostMemory::Unmap(size_t virtual_offset, size_t length, bool separate_heap) {
 #if !(defined(__OPENORBIS__) || defined(__managarm__))
+#if defined(__OHOS__)
+    if (!impl || !impl->Normalize(virtual_offset, length, virtual_size, true)) {
+        return;
+    }
+#endif
     ASSERT(virtual_offset % PageAlignment == 0);
     ASSERT(length % PageAlignment == 0);
     ASSERT(virtual_offset + length <= virtual_size);
@@ -822,6 +1122,11 @@ void HostMemory::Unmap(size_t virtual_offset, size_t length, bool separate_heap)
 
 void HostMemory::Protect(size_t virtual_offset, size_t length, MemoryPermission perm) {
 #if !(defined(__OPENORBIS__) || defined(__managarm__))
+#if defined(__OHOS__)
+    if (!impl || !impl->Normalize(virtual_offset, length, virtual_size)) {
+        return;
+    }
+#endif
     ASSERT(virtual_offset % PageAlignment == 0);
     ASSERT(length % PageAlignment == 0);
     ASSERT(virtual_offset + length <= virtual_size);
@@ -834,6 +1139,16 @@ void HostMemory::Protect(size_t virtual_offset, size_t length, MemoryPermission 
     impl->Protect(virtual_offset + virtual_base_offset, length, read, write, execute);
 #endif
 }
+
+#if defined(__OHOS__)
+void HostMemory::ProtectDataOnly(size_t virtual_offset, size_t length, MemoryPermission perms) {
+    if (!impl || !impl->Normalize(virtual_offset, length, virtual_size)) {
+        return;
+    }
+    impl->Protect(virtual_offset + virtual_base_offset, length, True(perms & MemoryPermission::Read),
+                  True(perms & MemoryPermission::Write), false, true);
+}
+#endif
 
 namespace {
 std::atomic<int> g_cold_hint_override{[] {
@@ -990,7 +1305,17 @@ ColdHintAction HostMemory::HintCold(size_t physical_offset, size_t length,
 #else
     hint(backing_base + physical_offset, length);
 #endif
-    if (virtual_offset && virtual_base != nullptr && *virtual_offset + length <= virtual_size) {
+#if defined(__OHOS__)
+    if (virtual_offset && impl && impl->direct_base) {
+        if (*virtual_offset < impl->direct_base) {
+            virtual_offset.reset();
+        } else {
+            *virtual_offset -= impl->direct_base;
+        }
+    }
+#endif
+    if (virtual_offset && virtual_base && *virtual_offset <= virtual_size &&
+        length <= virtual_size - *virtual_offset) {
         hint(virtual_base + *virtual_offset, length);
     }
     return page_out ? ColdHintAction::PagedOut : ColdHintAction::MarkedCold;
@@ -1173,8 +1498,39 @@ bool HostMemory::IsBackingHole(size_t physical_offset, size_t length) const {
 #endif
 }
 
+size_t HostMemory::VirtualSize() const noexcept {
+#if defined(__OHOS__)
+    if (impl) {
+        return virtual_size + impl->direct_base;
+    }
+#endif
+    return virtual_size;
+}
+
+bool HostMemory::SupportsDirectExecution() const noexcept {
+#if defined(__OHOS__)
+    return impl && impl->can_execute && !MappingFailed();
+#elif defined(HAS_NCE)
+    return virtual_base != nullptr;
+#else
+    return false;
+#endif
+}
+
+bool HostMemory::MappingFailed() const noexcept {
+#if defined(__OHOS__)
+    return impl && impl->mapping_failed.load(std::memory_order_relaxed);
+#else
+    return false;
+#endif
+}
+
 void HostMemory::EnableDirectMappedAddress() {
-#if !(defined(__OPENORBIS__) || defined(__managarm__))
+#if defined(__OHOS__)
+    if (impl) {
+        impl->EnableDirectMappedAddress(reinterpret_cast<uintptr_t>(virtual_base));
+    }
+#elif !(defined(__OPENORBIS__) || defined(__managarm__))
     if (impl) {
         impl->EnableDirectMappedAddress();
         virtual_size += reinterpret_cast<uintptr_t>(virtual_base);

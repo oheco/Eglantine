@@ -1,0 +1,85 @@
+---
+sidebar_label: Star Tide homebrew
+---
+
+# Star Tide
+
+Star Tide is a small, original AArch64 homebrew game for the original Switch
+guest profile. An applet-controlled VI layer presents an animated 320 by 180
+RGBA8 seascape. Catch 24 stars with the sailboat before three fall into the sea.
+It uses the regular NRO loader, Npad shared memory, NVMap and Binder buffer
+queue. No assets, keys, firmware or games from a console are needed.
+
+## Play
+
+In [the HarmonyOS host](./HarmonyOS), focus the game surface. Press A to
+set sail, or start with a direction. Steer with Left and Right on the D-pad
+or a controller stick. Hold A near a falling star to pull it toward your
+boat. The pull gauge refills while idle; release A after exhausting it.
+Press A to replay after a win or loss, or Plus to quit. The OHOS host maps
+these controls to the arrow keys, H and `=` by default. Keyboard bindings
+can be changed in the game library settings. Best scores last one session.
+
+## Build offline
+
+Use the native ARM64 HarmonyOS SDK with `clang`, `ld.lld`, `llvm-objcopy`,
+Python 3.12 or newer and Git. Set `TMPDIR` and `XDG_CACHE_HOME` to application
+private directories as described in the host guide. From the repository root:
+
+```sh
+python3 -I tools/ohos/guest/build.py
+```
+
+The output is `$XDG_CACHE_HOME/eglantine-game/StarTide.nro`. The ELF in the
+same directory is for symbol inspection only. Neither file is a native
+HarmonyOS executable. The guest uses a freestanding process entry point and
+the Horizon service ABI, without a host C runtime. The process allocates a
+16 MiB guest heap. Its small allocation arena lives for the process lifetime:
+NV transfer memory and the framebuffer are allocated once, never per round.
+The startup code uses the HOS 9 service dialect and assumes an application
+process launched by an emulator. It is not a general homebrew-loader runtime.
+
+The complete [libnx v4.9.0 source](https://github.com/switchbrew/libnx/tree/29f6f4fa7a1a884adce5f7115b66e97baa6661d0)
+is pinned in `tpr/ohos/guest/libnx-4.9.0.tar.gz` from the
+[upstream archive](https://codeload.github.com/switchbrew/libnx/tar.gz/29f6f4fa7a1a884adce5f7115b66e97baa6661d0).
+Its SHA-256 is `a9551bca284638e4cd0296fea805772387d8d55017e7247e77c8f13476a689dc`.
+The original ISC notice, `tpr/ohos/guest/libnx-LICENSE`, is also embedded in
+the NRO. The build applies `buffer-clang.patch` to its private extraction:
+Clang rejects a variable-size struct member, so the buffer uses the existing
+128-word bound and sends only the occupied bytes. The patch also changes
+`NX_INLINE` to plain `static inline`. This lets Clang share IPC routines
+instead of forcing the emulator to translate repeated copies at startup.
+The local compatibility headers provide the newlib mutex layouts and a Clang
+atomic-load adapter for the HID service's shared records. See the
+[service reference index](../developer/switchbrew)
+for the guest interfaces.
+
+## Checks
+
+The native rules test needs `binary-sign-tool`. To exercise presentation,
+also supply an absolute path to the OHOS `eglantine` command and a fresh PNG
+path. That check uses the system PNG library and the host window test helper.
+
+```sh
+python3 -I tools/ohos/guest/check.py
+python3 -I tools/ohos/guest/check.py --launcher "$EG/bin/eglantine" --capture "$XDG_CACHE_HOME/eglantine-game/tide.png"
+```
+
+The terminal launcher does not deliver interactive keyboard events. The title
+continues animating until the ten-second limit, so an exit code of 124 is
+expected. The automated test checks the actual frame count and colors in the
+Vulkan capture. The Null run tests execution without a visible surface.
+
+For an input check, use a trusted HAP you built locally with the core and
+presenter. This test signs and loads its native libraries in a temporary
+directory. It needs Node.js, `clang++` and the SDK's N-API and native image
+libraries. It does not install an application or run the ArkUI front end.
+
+```sh
+python3 -I tools/ohos/guest/check.py --trusted-hap "$HAP"
+```
+
+The test starts the NRO through `runHomebrew`, drives A, Right and Left via
+the keyboard bridge, and checks the round HUD and boat position in the
+consumer surface. It sends `=` to the Plus binding and expects a normal
+guest exit.

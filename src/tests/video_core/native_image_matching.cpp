@@ -289,6 +289,22 @@ TEST_CASE("Attachment sub-extents preserve tiled storage and sampled texture dim
         FindSubresource(incompatible, image, Address, RelaxedOptions::RenderTarget, false, false));
 }
 
+TEST_CASE("NX2 attachment copies respect the full resolution ratio",
+          "[video_core][native_image_matching]") {
+    auto info = Surface();
+    info.size = {1920, 1080, 1};
+    const auto check = [&](u32 factor, u32 divisor, u32 width, u32 height) {
+        const auto copies = MakeShrinkImageCopies(info, info, {}, factor, 0, divisor);
+        REQUIRE(copies.size() == 1);
+        CHECK(copies.front().extent.width == width);
+        CHECK(copies.front().extent.height == height);
+    };
+    check(2, 3, 1280, 720);
+    check(1, 1, 1920, 1080);
+    check(4, 3, 2560, 1440);
+    check(2, 1, 3840, 2160);
+}
+
 TEST_CASE("Growing attachment copies stay inside the old logical source",
           "[video_core][native_image_matching]") {
     for (const auto old_size : {Extent3D{97, 112, 1}, Extent3D{112, 97, 1},

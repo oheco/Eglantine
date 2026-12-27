@@ -1,0 +1,12 @@
+--- a/llvm/cmake/modules/GetHostTriple.cmake
++++ b/llvm/cmake/modules/GetHostTriple.cmake
+@@ -43,3 +43,9 @@
+     endif()
++  elseif(CMAKE_HOST_SYSTEM_NAME MATCHES "^(HarmonyOS|OHOS|OpenHarmony)$")
++    execute_process(COMMAND "${CMAKE_C_COMPILER}" -dumpmachine
++      OUTPUT_VARIABLE value OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
++    if(NOT CMAKE_HOST_SYSTEM_PROCESSOR STREQUAL "aarch64" OR NOT value MATCHES "^aarch64-[^-]+-linux-ohos$")
++      message(FATAL_ERROR "Unsupported native OHOS compiler: ${value}")
++    endif()
+   else()
+     if(CMAKE_HOST_SYSTEM_NAME STREQUAL Windows AND NOT MSYS)

@@ -1167,19 +1167,28 @@ void KProcess::LoadModule(KernelCore& kernel, CodeSet code_set, KProcessAddress 
     const auto& post_patch = code_set.PostPatchSegment();
     if (this->IsApplication() && Settings::IsNceEnabled() && patch.size != 0) {
         auto& buffer = kernel.System().DeviceMemory().buffer;
+#ifdef __OHOS__
+        ReprotectSegment(patch, Svc::MemoryPermission::None);
+        if (post_patch.size != 0) {
+            ReprotectSegment(post_patch, Svc::MemoryPermission::None);
+        }
+#else
         const auto& code = code_set.CodeSegment();
         buffer.Protect(GetInteger(base_addr + code.addr), code.size,
                        Common::MemoryPermission::Read | Common::MemoryPermission::Execute);
+#endif
         buffer.Protect(GetInteger(base_addr + patch.addr), patch.size,
                        Common::MemoryPermission::Read | Common::MemoryPermission::Execute);
         if (post_patch.size != 0) {
             buffer.Protect(GetInteger(base_addr + post_patch.addr), post_patch.size,
                            Common::MemoryPermission::Read | Common::MemoryPermission::Execute);
         }
+#ifndef __OHOS__
         ReprotectSegment(code_set.PatchSegment(), Svc::MemoryPermission::None);
         if (post_patch.size != 0) {
             ReprotectSegment(code_set.PostPatchSegment(), Svc::MemoryPermission::None);
         }
+#endif
     }
 #endif
 }

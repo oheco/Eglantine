@@ -15,6 +15,10 @@
 #include "common/settings.h"
 #include "common/thread.h"
 #include "core/frontend/emu_window.h"
+#ifdef __OHOS__
+#include "video_core/gpu_split.h"
+#include "video_core/nx2_timeline.h"
+#endif
 #include "video_core/renderer_vulkan/present/free_frame_queue.h"
 #ifdef HAS_LSFG
 #include "video_core/renderer_vulkan/present/lsfg_common.h"
@@ -221,7 +225,9 @@ void PresentManager::Present(Frame* frame) {
             frame_cv.notify_one();
         });
     } else {
+#ifndef __OHOS__
         scheduler.WaitWorker();
+#endif
         CopyToSwapchain(frame);
         free_queue.push_back(frame);
     }
@@ -633,10 +639,34 @@ void PresentManager::CheckPresentationResult(VkResult result, const char* operat
     vk::Check(result);
 }
 
+#ifdef __OHOS__
+void PresentManager::NoteCompositeTime(u64 capture_ns, u64 free_frame_ns, u64 draw_ns) {
+    present_cost.capture_ns += capture_ns;
+    present_cost.free_frame_ns += free_frame_ns;
+    present_cost.draw_ns += draw_ns;
+}
+#endif
+
 void PresentManager::CopyToSwapchain(Frame* frame) {
     bool recreate = surface_needs_recreation || swapchain.NeedsRecreation() ||
                     swapchain.GetWidth() != frame->width || swapchain.GetHeight() != frame->height;
     VkResult retry_result = VK_SUCCESS;
+#ifdef __OHOS__
+    const auto wait = PlanPresentWait(use_present_thread, frame->renderer_paced, recreate,
+                                      VideoCommon::GpuSplit::OnBackThread());
+    const bool timing = wait != PresentWorkerWait::None && VideoCommon::Nx2Timeline::Enabled();
+    const auto now = [timing] { return timing ? VideoCommon::Nx2Timeline::Now() : u64{}; };
+    const auto wait_worker = [&] {
+        const u64 start = now();
+        scheduler.WaitWorker();
+        if (timing) {
+            present_cost.worker_ns += now() - start;
+        }
+    };
+    if (wait == PresentWorkerWait::BeforeAcquire) {
+        wait_worker();
+    }
+#endif
 
     for (u32 attempt = 0; attempt < MAX_PRESENT_ATTEMPTS; ++attempt) {
         if (recreate) {
@@ -670,12 +700,44 @@ void PresentManager::CopyToSwapchain(Frame* frame) {
             surface_needs_recreation = false;
         }
 
+#ifdef __OHOS__
+        const u64 acquire_start = now();
+#endif
         const VkResult result =
             swapchain.AcquireNextImage(!use_present_thread, frame->renderer_paced);
+#ifdef __OHOS__
+        if (timing) {
+            present_cost.acquire_ns += now() - acquire_start;
+        }
+        if (wait == PresentWorkerWait::AfterAcquire && attempt == 0) {
+            wait_worker();
+        }
+#endif
         switch (result) {
         case VK_SUCCESS:
         case VK_SUBOPTIMAL_KHR:
             presentation_unavailable = false;
+#ifdef __OHOS__
+            if (timing) {
+                const u64 start = now();
+                SubmitToSwapchain(frame);
+                present_cost.submit_ns += now() - start;
+                present_cost.overlapped += wait == PresentWorkerWait::AfterAcquire;
+                if (++present_cost.frames == 120) {
+                    LOG_INFO(Render_Vulkan,
+                             "OHOS present timings: {} frames, {} overlapped; applet {:.3f} ms, "
+                             "free frame {:.3f} ms, draw and flush {:.3f} ms, acquire {:.3f} ms, "
+                             "worker wait {:.3f} ms, submit and present {:.3f} ms",
+                             present_cost.frames, present_cost.overlapped,
+                             present_cost.capture_ns / 120e6, present_cost.free_frame_ns / 120e6,
+                             present_cost.draw_ns / 120e6,
+                             present_cost.acquire_ns / 120e6, present_cost.worker_ns / 120e6,
+                             present_cost.submit_ns / 120e6);
+                    present_cost = {};
+                }
+                return;
+            }
+#endif
             return SubmitToSwapchain(frame);
         case VK_ERROR_SURFACE_LOST_KHR:
             surface_needs_recreation = true;
@@ -795,7 +857,13 @@ void PresentManager::SubmitToSwapchain(Frame* frame) {
     cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, VK_PIPELINE_STAGE_TRANSFER_BIT, {},
                            {}, {}, pre_barriers);
 
-    if (blit_supported) {
+#ifdef __OHOS__
+    const bool exact_copy = frame->width == extent.width && frame->height == extent.height &&
+                            frame->format == swapchain.GetImageFormat();
+#else
+    constexpr bool exact_copy = false;
+#endif
+    if (blit_supported && !exact_copy) {
         cmdbuf.BlitImage(*frame->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image,
                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                          MakeImageBlit(frame->width, frame->height, extent.width, extent.height),

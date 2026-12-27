@@ -1,0 +1,17 @@
+{
+  "name": "CMake",
+  "version": "3.31.12",
+  "upstream": "https://gitlab.kitware.com/cmake/cmake",
+  "archive": "cmake-3.31.12.tar.gz",
+  "url": "https://cmake.org/files/v3.31/cmake-3.31.12.tar.gz",
+  "sha256": "5f3fd5a54dfa65602bdbed64f981a72673cc19f2d304cc2955cf0dfa0cfd8272",
+  "checksums": "https://cmake.org/files/v3.31/cmake-3.31.12-SHA-256.txt",
+  "license": "BSD-3-Clause",
+  "notice": "Copyright.txt",
+  "bundled_notices": "The complete archive includes the original notices for bundled libraries in Utilities and Source.",
+  "local_changes": [
+    "tools/ohos/cmake_host/build.py modifies only the extracted copy, adding the HarmonyOS platform module, preserving its module path in libarchive and identifying the processor with uname -m.",
+    "Exclude registration of the non-built GHS generator on OHOS, select libuv's epoll backend and use the SDK sched_getaffinity/sched_setaffinity APIs for the calling thread.",
+    "Test Linux TCP headers together with the libc socket header and restrict bundled curl to local files."
+  ]
+}

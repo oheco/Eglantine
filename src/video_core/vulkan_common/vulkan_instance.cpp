@@ -63,6 +63,10 @@ namespace {
     case Core::Frontend::WindowSystemType::Android:
         extensions.push_back(VK_KHR_ANDROID_SURFACE_EXTENSION_NAME);
         break;
+#elif defined(__OHOS__)
+    case Core::Frontend::WindowSystemType::OHOS:
+        extensions.push_back(VK_OHOS_SURFACE_EXTENSION_NAME);
+        break;
 #elif defined(__HAIKU__)
     case Core::Frontend::WindowSystemType::Xcb:
         extensions.push_back(VK_KHR_XCB_SURFACE_EXTENSION_NAME);

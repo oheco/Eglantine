@@ -191,6 +191,7 @@ struct TimestampReport {
 struct CounterFlight {
     std::vector<QueryBlock> blocks;
     std::vector<TimestampReport> timestamps;
+    std::vector<u64> collected_ticks;
     std::vector<TimestampReport> traced_samples;
 };
 
@@ -280,6 +281,7 @@ public:
 
     void WriteTimestamp(vk::CommandBuffer cmd, CounterFlight& flight, bool top_of_pipe,
                         TimestampReport report);
+    void CollectSegment(CounterFlight& flight);
 
     void Complete(CounterFlight& flight, VideoCommon::Nvn::GuestMemory* memory,
                   VideoCommon::Nvn::FrameReportClock& report_clock);

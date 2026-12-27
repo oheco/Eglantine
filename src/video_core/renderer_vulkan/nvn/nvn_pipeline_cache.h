@@ -284,6 +284,8 @@ struct GraphicsPipeline : PipelineBase {
     u32 viewport_count{1};
     u32 attributes_read{};
     u32 color_outputs_written{};
+    bool discard_store{};
+    bool discard_store_per_instance{};
     bool dynamic_vertex_input{};
     bool mesh{};
     bool dynamic_fixed{};

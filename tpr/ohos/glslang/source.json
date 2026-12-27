@@ -1,0 +1,10 @@
+{
+  "repository": "https://github.com/KhronosGroup/glslang",
+  "revision": "d213562e35573012b6348b2d584457c3704ac09b",
+  "url": "https://github.com/KhronosGroup/glslang/archive/d213562e35573012b6348b2d584457c3704ac09b.tar.gz",
+  "archive": "glslang-d213562e35573012b6348b2d584457c3704ac09b.tar.gz",
+  "sha256": "9537e5896d10bc493775675153687e078d83aead3a5a3b90e9ac28af2bc966fc",
+  "license": "BSD-3-Clause AND MIT AND Apache-2.0",
+  "notice": "LICENSE.txt",
+  "patches": []
+}

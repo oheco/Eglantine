@@ -100,13 +100,15 @@ else()
     endif()
 endif()
 
-if (NOT Boost_FOUND)
+if (NOT Boost_FOUND AND NOT TARGET Boost::headers)
     find_package(Boost 1.57 REQUIRED)
 endif()
 
-find_package(fmt 8 CONFIG)
+if (NOT TARGET fmt::fmt)
+    find_package(fmt 8 CONFIG)
+endif()
 
-if ("arm64" IN_LIST ARCHITECTURE OR DYNARMIC_TESTS)
+if (("arm64" IN_LIST ARCHITECTURE OR DYNARMIC_TESTS) AND NOT TARGET merry::oaknut)
     find_package(oaknut 2.0.1 CONFIG)
 endif()
 

@@ -25,6 +25,7 @@ enum class WindowSystemType {
     Cocoa,
     Android,
     Xcb,
+    OHOS,
 };
 
 class EmuWindow {

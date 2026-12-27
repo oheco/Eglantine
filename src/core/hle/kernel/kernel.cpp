@@ -10,6 +10,8 @@
 #include <array>
 #include <atomic>
 #include <bitset>
+#include <chrono>
+#include <condition_variable>
 #include <functional>
 #include <memory>
 #include <thread>
@@ -82,6 +84,10 @@ struct KernelCore::Impl {
     }
 
     void Initialize(KernelCore& kernel) {
+#ifdef __OHOS__
+        service_processes = 0;
+        services_closing = false;
+#endif
         hardware_timer.emplace(kernel);
         hardware_timer->Initialize();
 
@@ -212,6 +218,9 @@ struct KernelCore::Impl {
         std::vector<std::unique_ptr<Service::ServerManager>> closing;
         {
             std::scoped_lock lk{server_lock};
+#ifdef __OHOS__
+            services_closing = true;
+#endif
             if (is_shutting_down.load(std::memory_order_relaxed)) {
                 closing.swap(server_managers);
             } else {
@@ -744,6 +753,11 @@ struct KernelCore::Impl {
     ::Common::unordered_set<KAutoObject*> registered_in_use_objects;
 
     mutable std::mutex server_lock;
+#ifdef __OHOS__
+    std::condition_variable servers_ready;
+    size_t service_processes{};
+    bool services_closing{};
+#endif
     std::vector<Service::ServerManager*> all_server_managers;
     std::vector<std::unique_ptr<Service::ServerManager>> server_managers;
 
@@ -979,12 +993,26 @@ void KernelCore::RunServer(std::unique_ptr<Service::ServerManager>&& server_mana
     auto* manager = server_manager.get();
 
     {
-        std::scoped_lock lk{impl->server_lock};
+        std::unique_lock lk{impl->server_lock};
+#ifdef __OHOS__
+        if (impl->services_closing || impl->is_shutting_down) {
+            lk.unlock();
+            manager->RequestStop();
+            manager->LoopProcess();
+            return;
+        }
+#else
         if (impl->is_shutting_down) {
             return;
         }
+#endif
 
         impl->server_managers.emplace_back(std::move(server_manager));
+#ifdef __OHOS__
+        if (impl->server_managers.size() == impl->service_processes) {
+            impl->servers_ready.notify_all();
+        }
+#endif
     }
 
     manager->LoopProcess();
@@ -1103,6 +1131,12 @@ static std::jthread RunHostThreadFunc(KernelCore& kernel, KProcess* process, std
 
 std::jthread KernelCore::RunOnHostCoreProcess(std::string&& process_name,
                                               std::function<void()> func) {
+#ifdef __OHOS__
+    {
+        std::scoped_lock lock{impl->server_lock};
+        ++impl->service_processes;
+    }
+#endif
     KProcess* process = KProcess::Create(*this);
     ASSERT(R_SUCCEEDED(
         process->Initialize(*this, Svc::CreateProcessParameter{}, GetSystemResourceLimit(), false)));
@@ -1148,6 +1182,12 @@ void KernelCore::RunOnGuestCoreThread(std::function<void()> func) {
 }
 
 void KernelCore::RunOnGuestCoreProcess(std::string&& process_name, std::function<void()> func) {
+#ifdef __OHOS__
+    {
+        std::scoped_lock lock{impl->server_lock};
+        ++impl->service_processes;
+    }
+#endif
     constexpr s32 ServiceThreadPriority = 16;
     constexpr s32 ServiceThreadCore = 3;
 
@@ -1249,6 +1289,22 @@ const Kernel::KSharedMemory& KernelCore::GetHidBusSharedMem() const {
 
 void KernelCore::SuspendEmulation(bool suspended) {
     const bool should_suspend{exception_exited || suspended};
+#ifdef __OHOS__
+    if (!should_suspend || impl->system.IsShuttingDown()) {
+        std::unique_lock lock{impl->server_lock};
+        if (!impl->servers_ready.wait_for(lock, std::chrono::seconds{10}, [&] {
+                return impl->services_closing || impl->server_managers.size() >= impl->service_processes;
+            })) {
+            LOG_ERROR(Kernel, "Service startup timed out: {}/{} registered",
+                      impl->server_managers.size(), impl->service_processes);
+            impl->services_closing = true;
+            impl->system.SetShuttingDown(true);
+        }
+        if (!should_suspend && impl->services_closing) {
+            return;
+        }
+    }
+#endif
     auto processes = GetProcessList();
 
     for (auto& process : processes) {

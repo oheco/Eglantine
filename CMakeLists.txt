@@ -6,6 +6,11 @@
 
 cmake_minimum_required(VERSION 3.31)
 
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "HarmonyOS")
+    list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/tools/ohos/cmake")
+    list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES CMAKE_MODULE_PATH)
+endif()
+
 set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0" CACHE STRING "macOS deployment target")
 project(yuzu)
 
@@ -305,6 +310,8 @@ cmake_dependent_option(YUZU_ROOM "Enable dedicated room functionality" ON "NOT A
 cmake_dependent_option(YUZU_ROOM_STANDALONE "Enable standalone room executable" ON "YUZU_ROOM" OFF)
 
 cmake_dependent_option(YUZU_CMD "Compile the eden-cli executable" ON "NOT ANDROID" OFF)
+cmake_dependent_option(EGLANTINE_USE_SDL3 "Build the SDL3 input backend" OFF
+    "CMAKE_SYSTEM_NAME STREQUAL HarmonyOS;NOT ENABLE_QT;NOT YUZU_CMD" ON)
 
 cmake_dependent_option(YUZU_CRASH_DUMPS "Compile crash dump (Minidump) support" OFF "WIN32 OR LINUX" OFF)
 
@@ -339,7 +346,9 @@ if(EXISTS ${PROJECT_SOURCE_DIR}/hooks/pre-commit AND NOT EXISTS ${PROJECT_SOURCE
     endif()
 endif()
 
-if (ARCHITECTURE_arm64 AND (ANDROID OR LINUX))
+cmake_dependent_option(EGLANTINE_OHOS_NCE "Build the ARM64 native execution backend on HarmonyOS" OFF
+    "CMAKE_SYSTEM_NAME STREQUAL HarmonyOS;ARCHITECTURE_arm64" OFF)
+if (ARCHITECTURE_arm64 AND (ANDROID OR LINUX OR EGLANTINE_OHOS_NCE))
     set(HAS_NCE 1)
     add_compile_definitions(HAS_NCE=1)
 endif()
@@ -470,6 +479,10 @@ set(zstd_FORCE_BUNDLED ON)
 AddJsonPackage(zstd)
 
 if (zstd_ADDED)
+    if (CMAKE_SYSTEM_NAME STREQUAL "HarmonyOS")
+        set_property(SOURCE "${zstd_SOURCE_DIR}/lib/dictBuilder/cover.c"
+            TARGET_DIRECTORY libzstd_static APPEND PROPERTY COMPILE_DEFINITIONS ZDICT_QSORT=ZDICT_QSORT_C90)
+    endif()
     add_library(zstd::zstd ALIAS libzstd_static)
     add_library(zstd::libzstd ALIAS libzstd_static)
 endif()
@@ -488,6 +501,9 @@ if (NOT YUZU_STATIC_ROOM)
     AddJsonPackage(opus)
 
     if (Opus_ADDED)
+        if (CMAKE_SYSTEM_NAME STREQUAL "HarmonyOS" AND ARCHITECTURE_arm64 AND OPUS_PRESUME_NEON)
+            target_compile_definitions(opus PRIVATE OPUS_ARM_MAY_HAVE_NEON OPUS_ARM_MAY_HAVE_NEON_INTR)
+        endif()
         if (MSVC AND CXX_CLANG)
             target_compile_options(opus PRIVATE
                 $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-implicit-function-declaration>
@@ -558,7 +574,9 @@ if (NOT YUZU_STATIC_ROOM)
     find_package(VulkanUtilityLibraries)
     find_package(SimpleIni)
     find_package(sirit)
-    find_package(gamemode)
+    if (ENABLE_QT)
+        find_package(gamemode)
+    endif()
     find_package(frozen)
 
     if (ARCHITECTURE_riscv64)
@@ -573,7 +591,7 @@ if (NOT YUZU_STATIC_ROOM)
         find_package(oaknut)
     endif()
 
-    if (NOT ANDROID)
+    if (NOT ANDROID AND EGLANTINE_USE_SDL3)
         find_package(SDL3)
     endif()
 
@@ -655,6 +673,13 @@ endif()
 
 if (NOT YUZU_STATIC_ROOM AND NOT (YUZU_USE_BUNDLED_FFMPEG OR YUZU_USE_EXTERNAL_FFMPEG))
     find_package(FFmpeg REQUIRED QUIET COMPONENTS ${FFmpeg_COMPONENTS})
+    if (CMAKE_SYSTEM_NAME STREQUAL "HarmonyOS")
+        find_library(OHOS_DAV1D dav1d PATHS "${FFMPEG_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
+        set(FFmpeg_LIBRARIES FFmpeg::avfilter FFmpeg::avcodec FFmpeg::swscale FFmpeg::avutil
+            ${OHOS_DAV1D} m Threads::Threads)
+        set_property(TARGET FFmpeg::avcodec APPEND PROPERTY INTERFACE_LINK_OPTIONS
+            "LINKER:--exclude-libs=libavfilter.a:libavcodec.a:libswscale.a:libavutil.a:libdav1d.a")
+    endif()
 
     set_property(GLOBAL APPEND PROPERTY CPM_PACKAGE_NAMES FFmpeg)
     set_property(GLOBAL APPEND PROPERTY CPM_PACKAGE_SHAS "unknown (system)")
@@ -713,6 +738,13 @@ if (ENABLE_SCARLETNX)
 endif()
 
 add_subdirectory(src)
+
+if (CMAKE_SYSTEM_NAME STREQUAL "HarmonyOS" AND NOT YUZU_STATIC_ROOM)
+    option(EGLANTINE_OHOS_PCH "Use target-specific precompiled headers" OFF)
+    if (EGLANTINE_OHOS_PCH)
+        include(tools/ohos/cmake/Precompile.cmake)
+    endif()
+endif()
 
 if (ENABLE_SCARLETNX)
     set_property(SOURCE src/common/settings.cpp TARGET_DIRECTORY common

@@ -93,6 +93,17 @@ public:
 
     virtual std::vector<u8> GetAppletCaptureBuffer() = 0;
 
+#ifdef __OHOS__
+    void EnableAppletCapture() {
+        applet_capture_enabled.store(true, std::memory_order_release);
+    }
+
+protected:
+    std::atomic<bool> applet_capture_enabled{};
+
+public:
+#endif
+
     [[nodiscard]] virtual RasterizerInterface* ReadRasterizer() = 0;
 
     [[nodiscard]] virtual std::string GetDeviceVendor() const = 0;

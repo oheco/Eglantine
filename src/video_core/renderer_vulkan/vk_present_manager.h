@@ -31,6 +31,36 @@ class Device;
 class Scheduler;
 class Swapchain;
 
+#ifdef __OHOS__
+enum class PresentWorkerWait { None, BeforeAcquire, AfterAcquire };
+
+[[nodiscard]] constexpr PresentWorkerWait PlanPresentWait(bool threaded, bool renderer_paced,
+                                                         bool recreate, bool split) {
+    if (threaded || !renderer_paced) {
+        return PresentWorkerWait::None;
+    }
+    return split && !recreate ? PresentWorkerWait::AfterAcquire : PresentWorkerWait::BeforeAcquire;
+}
+
+class AppletCaptureSlots {
+public:
+    [[nodiscard]] std::size_t Next(bool split) {
+        if (count == 0) {
+            count = split ? 2 : 1;
+            return 0;
+        }
+        return current = (current + 1) % count;
+    }
+
+    [[nodiscard]] std::size_t Current() const { return current; }
+    [[nodiscard]] std::size_t Count() const { return count; }
+
+private:
+    std::size_t current{};
+    std::size_t count{};
+};
+#endif
+
 struct Frame {
     u32 width;
     u32 height;
@@ -71,6 +101,10 @@ public:
     void Present(Frame* frame);
 
     void PresentSubmitted(Frame* frame);
+
+#ifdef __OHOS__
+    void NoteCompositeTime(u64 capture_ns, u64 free_frame_ns, u64 draw_ns);
+#endif
 
     void RecreateFrame(Frame* frame, u32 width, u32 height, VkFormat image_view_format,
                        VkRenderPass rd, bool storage);
@@ -135,6 +169,18 @@ private:
     bool wake_present_hold{};
     bool surface_needs_recreation{};
     bool presentation_unavailable{};
+#ifdef __OHOS__
+    struct {
+        u64 capture_ns{};
+        u64 free_frame_ns{};
+        u64 draw_ns{};
+        u64 acquire_ns{};
+        u64 worker_ns{};
+        u64 submit_ns{};
+        u32 frames{};
+        u32 overlapped{};
+    } present_cost;
+#endif
     std::atomic<std::size_t> image_count{};
     std::atomic<std::size_t> swapchain_image_count{};
     std::atomic<VkFormat> swapchain_image_format{};

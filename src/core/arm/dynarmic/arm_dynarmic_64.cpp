@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <mutex>
 #include <thread>
 #if defined(_M_X64) || defined(__x86_64__)
@@ -456,6 +457,19 @@ bool ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
         config.fastmem_pointer = std::nullopt;
         config.fastmem_exclusive_access = false;
     }
+#ifdef __OHOS__
+    if (config.fastmem_pointer) {
+        const auto limit = m_system.DeviceMemory().buffer.VirtualSize();
+        if (limit < 4096 || !std::has_single_bit(limit)) {
+            config.fastmem_pointer = std::nullopt;
+        } else {
+            config.fastmem_address_space_bits = static_cast<u32>(
+                std::min<std::size_t>(address_space_bits, std::bit_width(limit) - 1));
+        }
+        config.fastmem_exclusive_access = false;
+        config.silently_mirror_fastmem = false;
+    }
+#endif
     return Dynarmic::TryCreateJit(config, m_jit);
 }
 

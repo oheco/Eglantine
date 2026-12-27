@@ -2830,7 +2830,7 @@ BufferRef DrawContext::AllocArena(u64 size, u64 alignment, u8** pointer) {
 }
 
 BufferRef DrawContext::TryCopyMirrorRangeToArena(Pool& pool, u64 pool_offset, u64 address, u64 size,
-                                                u64 alignment) {
+                                                u64 alignment, u64 prefix) {
     constexpr u64 MAX_INPASS_MIRROR_ARENA_BYTES = 65536;
     if (!pass_open || size == 0 || size > MAX_INPASS_MIRROR_ARENA_BYTES ||
         pool.backing != Pool::Backing::Mirror) {
@@ -2845,10 +2845,13 @@ BufferRef DrawContext::TryCopyMirrorRangeToArena(Pool& pool, u64 pool_offset, u6
         return {};
     }
     u8* pointer = nullptr;
-    const BufferRef copy = AllocArena(size, alignment, &pointer);
+    BufferRef copy = AllocArena(size + prefix, alignment, &pointer);
     if (!copy.buffer) {
         return {};
     }
+    pointer += prefix;
+    copy.offset += prefix;
+    copy.range = size;
     if (pool.host) {
         std::memcpy(pointer, pool.host + pool_offset, size);
     } else if (const u8* source = impl.GuestPointer(address, size)) {
@@ -2986,6 +2989,13 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
         } else {
             ++counters.draws_skipped;
         }
+        return false;
+    }
+    if (active->discard_store &&
+        (element_count == 0 || (mode != 0 && mode != 4) || (mode == 4 && element_count % 3 != 0) ||
+         (active->discard_store_per_instance && dbg_call.instances > (1u << 30)))) {
+        ++counters.draws_skipped;
+        host->HostUnsupported("Draw", "discard storage replay needs a bounded, complete direct draw");
         return false;
     }
     if (active->optimize_deferred.load(std::memory_order_relaxed)) {
@@ -3243,7 +3253,7 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
         if (reset_raster) {
             dynamic_dirty = ~0u;
         }
-        if (bound_pipeline == VK_NULL_HANDLE || active->mesh) {
+        if (bound_pipeline == VK_NULL_HANDLE || active->mesh || active->discard_store) {
             vertex_input_set = false;
         }
         if (reset_raster || !active->dynamic_fixed) {
@@ -3387,7 +3397,7 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
     if (rasterize) {
         ApplyDynamicState(*active);
     }
-    if (cs_mode == CostSplit::Mode::NoRaster) [[unlikely]] {
+    if (!active->discard_store && cs_mode == CostSplit::Mode::NoRaster) [[unlikely]] {
         std::array<VkRect2D, MAX_VIEWPORTS> empty{};
         cmd.SetScissor(0, std::span{empty.data(), (std::max)(active->viewport_count, 1u)});
         dynamic_dirty |= DIRTY_SCISSOR;
@@ -3580,7 +3590,10 @@ void DrawContext::Draw(const VC::DrawPayload& p) {
     if (PrepareDraw(p.mode, p.count, nullptr, prepared, host_index)) {
         const u32 instances = CostSplitInstances(p.instance_count != 0 ? p.instance_count : 1);
         vk::CommandBuffer cmd = host->HostCmd();
-        if (prepared.quad_list || prepared.quad_strip || prepared.line_loop) {
+        if (prepared.pipeline->discard_store) {
+            cmd.Draw(1, prepared.pipeline->discard_store_per_instance ? instances : 1, 0,
+                     p.base_instance);
+        } else if (prepared.quad_list || prepared.quad_strip || prepared.line_loop) {
             u32 count = 0;
             if (GenerateIndices(prepared, nullptr, static_cast<u32>(p.first), p.count, 0,
                                 host_index, count) &&
@@ -3630,7 +3643,10 @@ void DrawContext::DrawIndexed(const VC::DrawIndexedPayload& p) {
     if (PrepareDraw(p.mode, p.count, convert ? nullptr : &range, prepared, host_index)) {
         const u32 instances = CostSplitInstances(p.instance_count != 0 ? p.instance_count : 1);
         vk::CommandBuffer cmd = host->HostCmd();
-        if (convert) {
+        if (prepared.pipeline->discard_store) {
+            cmd.Draw(1, prepared.pipeline->discard_store_per_instance ? instances : 1, 0,
+                     p.base_instance);
+        } else if (convert) {
             u32 count = 0;
             if (GenerateIndices(prepared, &range, 0, p.count, p.base_vertex, host_index, count) &&
                 count != 0) {

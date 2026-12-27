@@ -69,6 +69,34 @@ VkResult TryCreateSurface(
             return result;
         }
     }
+#elif defined(__OHOS__)
+    if (window_info.type == Core::Frontend::WindowSystemType::OHOS) {
+        if (!window_info.render_surface) {
+            LOG_ERROR(Render_Vulkan, "No OHOS native window available");
+            return VK_ERROR_INITIALIZATION_FAILED;
+        }
+        if (!dld.vkGetInstanceProcAddr || !dld.vkDestroySurfaceKHR) {
+            LOG_ERROR(Render_Vulkan, "Vulkan surface dispatch is unavailable");
+            return VK_ERROR_INITIALIZATION_FAILED;
+        }
+        const auto vkCreateSurfaceOHOS = reinterpret_cast<PFN_vkCreateSurfaceOHOS>(
+            dld.vkGetInstanceProcAddr(*instance, "vkCreateSurfaceOHOS"));
+        if (!vkCreateSurfaceOHOS) {
+            LOG_ERROR(Render_Vulkan, "vkCreateSurfaceOHOS is unavailable");
+            return VK_ERROR_EXTENSION_NOT_PRESENT;
+        }
+        const VkSurfaceCreateInfoOHOS ohos_ci{
+            .sType = VK_STRUCTURE_TYPE_SURFACE_CREATE_INFO_OHOS,
+            .pNext = nullptr,
+            .flags = 0,
+            .window = static_cast<OHNativeWindow*>(window_info.render_surface),
+        };
+        const VkResult result = vkCreateSurfaceOHOS(*instance, &ohos_ci, nullptr, &unsafe_surface);
+        if (result != VK_SUCCESS) {
+            LOG_ERROR(Render_Vulkan, "Failed to initialize OHOS surface: {}", result);
+            return result;
+        }
+    }
 #elif defined(__HAIKU__)
     if (window_info.type == Core::Frontend::WindowSystemType::Xcb) {
         const VkXcbSurfaceCreateInfoKHR xcb_ci{

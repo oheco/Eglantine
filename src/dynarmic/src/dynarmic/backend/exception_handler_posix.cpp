@@ -9,6 +9,7 @@
 #include <signal.h>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cstring>
 #include <functional>
@@ -20,6 +21,11 @@
 #include "common/container/unordered_map.h"
 #include <fmt/format.h>
 #include <sys/mman.h>
+#if defined(__OHOS__) && defined(ARCHITECTURE_arm64)
+#    include <pthread.h>
+#    include <sched.h>
+#    include <unistd.h>
+#endif
 
 #include "common/assert.h"
 #include "common/logging.h"
@@ -41,6 +47,173 @@
 
 namespace Dynarmic::Backend {
 
+#if defined(__OHOS__) && defined(ARCHITECTURE_arm64)
+namespace {
+
+using FaultHandler = decltype(sigaction::sa_sigaction);
+using SimpleHandler = decltype(sigaction::sa_handler);
+using SiteWord = std::atomic<u64>;
+
+struct FaultRegion {
+    u64 start;
+    std::size_t size;
+    SiteWord* sites;
+};
+
+using RegionSlot = std::atomic<FaultRegion*>;
+static_assert(RegionSlot::is_always_lock_free && SiteWord::is_always_lock_free);
+static_assert(std::atomic<FaultHandler>::is_always_lock_free && std::atomic<SimpleHandler>::is_always_lock_free);
+
+constexpr std::size_t BytesPerWord = 64 * sizeof(u32);
+RegionSlot regions[64]{};
+SiteWord readers{};
+std::mutex region_mutex;
+std::size_t registered_regions{};
+struct sigaction previous_action{};
+std::atomic<FaultHandler> forward_handler{};
+std::atomic<SimpleHandler> forward_simple{};
+
+void HandleFault(int sig, siginfo_t* info, void* context) {
+    if (info && (info->si_code == SEGV_ACCERR || info->si_code == SEGV_MAPERR)) {
+        auto& state = static_cast<ucontext_t*>(context)->uc_mcontext;
+        const u64 pc = state.pc;
+        readers.fetch_add(1);
+        for (auto& slot : regions) {
+            const auto* region = slot.load();
+            if (!region || pc - region->start >= region->size || (pc & 3) != 0) {
+                continue;
+            }
+            const u64 offset = pc - region->start;
+            const u64 word = region->sites[offset / BytesPerWord].load(std::memory_order_relaxed);
+            if ((word & (u64{1} << ((offset / sizeof(u32)) % 64))) != 0) {
+                state.regs[Arm64::Xscratch0.index()] = pc;
+                state.pc = region->start;
+                readers.fetch_sub(1);
+                return;
+            }
+            break;
+        }
+        readers.fetch_sub(1);
+    }
+    if (auto handler = forward_handler.load()) {
+        handler(sig, info, context);
+        return;
+    }
+    if (auto handler = forward_simple.load()) {
+        handler(sig);
+        return;
+    }
+    struct sigaction action{};
+    action.sa_handler = SIG_DFL;
+    if (sigaction(sig, &action, nullptr) != 0 || raise(sig) != 0) {
+        _exit(128 + sig);
+    }
+}
+
+bool InstallHandler() {
+    struct sigaction action{};
+    if (sigaction(SIGSEGV, nullptr, &action) != 0) {
+        return false;
+    }
+    if (registered_regions != 0) {
+        return action.sa_sigaction == HandleFault;
+    }
+    if (action.sa_handler == SIG_IGN || (action.sa_flags & (SA_RESETHAND | SA_NODEFER)) || action.sa_sigaction == HandleFault) {
+        return false;
+    }
+    previous_action = action;
+    forward_handler.store((action.sa_flags & SA_SIGINFO) ? action.sa_sigaction : nullptr);
+    forward_simple.store((action.sa_flags & SA_SIGINFO) ? nullptr : action.sa_handler);
+    action.sa_flags |= SA_SIGINFO | SA_ONSTACK;
+    action.sa_sigaction = HandleFault;
+    struct sigaction displaced{};
+    if (sigaction(SIGSEGV, &action, &displaced) != 0) {
+        return false;
+    }
+    if (previous_action.sa_handler != displaced.sa_handler || previous_action.sa_flags != displaced.sa_flags) {
+        if (sigaction(SIGSEGV, &displaced, nullptr) != 0) {
+            std::terminate();
+        }
+        return false;
+    }
+    return true;
+}
+
+}
+
+struct ExceptionHandler::Impl {
+    explicit Impl(u64 start, std::size_t size)
+            : sites{new (std::nothrow) SiteWord[(size + BytesPerWord - 1) / BytesPerWord]{}},
+              region{start, size, sites.get()} {
+        sigset_t mask;
+        if (!sites || pthread_sigmask(SIG_SETMASK, nullptr, &mask) != 0 || sigismember(&mask, SIGSEGV) != 0) {
+            return;
+        }
+        std::scoped_lock lock{region_mutex};
+        for (auto& candidate : regions) {
+            if (candidate.load()) {
+                continue;
+            }
+            if (!InstallHandler()) {
+                return;
+            }
+            candidate.store(&region);
+            slot = &candidate;
+            ++registered_regions;
+            return;
+        }
+    }
+
+    ~Impl() {
+        if (!slot) {
+            return;
+        }
+        std::scoped_lock lock{region_mutex};
+        slot->store(nullptr);
+        while (readers.load() != 0) {
+            sched_yield();
+        }
+        if (--registered_regions == 0) {
+            struct sigaction current{};
+            if (sigaction(SIGSEGV, nullptr, &current) != 0 ||
+                (current.sa_sigaction == HandleFault && sigaction(SIGSEGV, &previous_action, nullptr) != 0)) {
+                std::terminate();
+            }
+        }
+    }
+
+    std::unique_ptr<SiteWord[]> sites;
+    FaultRegion region;
+    RegionSlot* slot{};
+};
+
+ExceptionHandler::ExceptionHandler() = default;
+ExceptionHandler::~ExceptionHandler() = default;
+
+void ExceptionHandler::Register(oaknut::CodeBlock& mem, std::size_t size) {
+    impl = std::make_unique<Impl>(std::bit_cast<u64>(mem.ptr()), size);
+}
+
+bool ExceptionHandler::SupportsFastmem() const noexcept {
+    return impl && impl->slot;
+}
+
+void ExceptionHandler::MarkFastmemSite(u64 pc) noexcept {
+    const u64 offset = pc - impl->region.start;
+    ASSERT(offset < impl->region.size && (offset & 3) == 0);
+    auto& word = impl->sites[offset / BytesPerWord];
+    word.store(word.load(std::memory_order_relaxed) | (u64{1} << ((offset / sizeof(u32)) % 64)), std::memory_order_relaxed);
+}
+
+void ExceptionHandler::ClearFastmemSites(std::size_t code_size) noexcept {
+    if (SupportsFastmem()) {
+        for (std::size_t i = 0; i < (code_size + BytesPerWord - 1) / BytesPerWord; ++i) {
+            impl->sites[i].store(0, std::memory_order_relaxed);
+        }
+    }
+}
+
+#else
 namespace {
 
 struct CodeBlockInfo {
@@ -216,5 +389,6 @@ bool ExceptionHandler::SupportsFastmem() const noexcept {
 void ExceptionHandler::SetFastmemCallback(std::function<FakeCall(u64)> cb) {
     impl->SetCallback(cb);
 }
+#endif
 
 }

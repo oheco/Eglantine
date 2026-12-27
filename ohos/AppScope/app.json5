@@ -1,0 +1,10 @@
+{
+  "app": {
+    "bundleName": "org.oheco.eglantine",
+    "vendor": "oheco",
+    "versionCode": 9,
+    "versionName": "1.1.0",
+    "icon": "$media:eglantine",
+    "label": "$string:app_name"
+  }
+}

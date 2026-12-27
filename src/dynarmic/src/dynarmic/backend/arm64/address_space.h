@@ -8,7 +8,9 @@
 
 #pragma once
 
+#include <array>
 #include <map>
+#include <memory>
 #include <optional>
 
 #include "common/common_types.h"
@@ -27,7 +29,7 @@ namespace Dynarmic::Backend::Arm64 {
 
 class AddressSpace {
 public:
-    explicit AddressSpace(std::size_t code_cache_size);
+    AddressSpace(std::size_t code_cache_size, bool use_fastmem);
     virtual ~AddressSpace();
 
     virtual void GenerateIR(IR::Block& ir_block, IR::LocationDescriptor) const = 0;
@@ -66,6 +68,20 @@ protected:
     void RelinkForDescriptor(IR::LocationDescriptor target_descriptor, CodePtr target_ptr);
 
     FakeCall FastmemCallback(u64 host_pc);
+
+    struct alignas(16) DispatchEntry {
+        u64 descriptor{};
+        CodePtr entry_point{};
+    };
+    static_assert(sizeof(DispatchEntry) == 16 && offsetof(DispatchEntry, entry_point) == 8);
+
+    static constexpr unsigned DispatchIndexBits = 12;
+    using DispatchTable = std::array<DispatchEntry, 1U << DispatchIndexBits>;
+    std::unique_ptr<DispatchTable> fast_dispatch;
+
+    DispatchEntry& DispatchSlot(IR::LocationDescriptor descriptor) {
+        return (*fast_dispatch)[(descriptor.Value() >> 2) & (fast_dispatch->size() - 1)];
+    }
 
     IR::Block ir_block;
     const std::size_t code_cache_size;

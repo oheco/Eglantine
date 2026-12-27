@@ -57,8 +57,8 @@ float TSCEntry::MaxAnisotropy() const noexcept {
         added_anisotropic = s32(anisotropic_settings) - 1;
         break;
     case Settings::AnisotropyMode::Automatic: {
-        const u32 resolution_scale = Settings::values.resolution_info.up_scale >>
-                                     Settings::values.resolution_info.down_shift;
+        const auto& scale = Settings::values.resolution_info;
+        const u32 resolution_scale = (scale.up_scale >> scale.down_shift) / scale.down_divisor;
         if (resolution_scale > 1U) {
             added_anisotropic = static_cast<s32>(resolution_scale - 1U);
         }

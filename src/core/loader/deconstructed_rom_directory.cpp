@@ -64,6 +64,11 @@ struct PatchCollection {
     size_t GetTotalPatchSize() const {
         size_t total_size{};
 #ifdef HAS_NCE
+#ifdef __OHOS__
+        if (!is_application || !Settings::IsNceEnabled()) {
+            return 0;
+        }
+#endif
         for (auto& patcher : patchers) {
             total_size += patcher.GetSectionSize();
         }
@@ -586,7 +591,11 @@ AppLoader_DeconstructedRomDirectory::LoadResult AppLoader_DeconstructedRomDirect
     const bool is_39bit =
         metadata.GetAddressSpaceType() == FileSys::ProgramAddressSpaceType::Is39Bit;
     const bool is_application = metadata.GetPoolPartition() == FileSys::PoolPartition::Application;
+#ifdef __OHOS__
+    Settings::SetNceEnabled(is_39bit && is_application && metadata.Is64BitProgram());
+#else
     Settings::SetNceEnabled(is_39bit);
+#endif
 
     const std::array static_modules = {"rtld",    "main",    "subsdk0", "subsdk1", "subsdk2",
                                        "subsdk3", "subsdk4", "subsdk5", "subsdk6", "subsdk7",

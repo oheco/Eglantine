@@ -53,6 +53,13 @@ public:
 
     void Protect(size_t virtual_offset, size_t length, MemoryPermission perms);
 
+#if defined(__OHOS__)
+    void ProtectDataOnly(size_t virtual_offset, size_t length, MemoryPermission perms);
+#endif
+
+    [[nodiscard]] bool SupportsDirectExecution() const noexcept;
+    [[nodiscard]] bool MappingFailed() const noexcept;
+
     void EnableDirectMappedAddress();
 
     void ClearBackingRegion(size_t physical_offset, size_t length, u32 fill_value);
@@ -88,12 +95,10 @@ public:
         return virtual_base;
     }
 
-    [[nodiscard]] size_t VirtualSize() const noexcept {
-        return virtual_size;
-    }
+    [[nodiscard]] size_t VirtualSize() const noexcept;
 
     bool IsInVirtualRange(void* address) const noexcept {
-        return address >= virtual_base && address < virtual_base + virtual_size;
+        return virtual_base && address >= virtual_base && address < virtual_base + virtual_size;
     }
 
 private:

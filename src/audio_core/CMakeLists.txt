@@ -234,20 +234,31 @@ endif()
 target_include_directories(audio_core PRIVATE ${OPUS_INCLUDE_DIRS})
 target_link_libraries(audio_core PUBLIC common core Opus::opus)
 
-if (ENABLE_CUBEB)
+if (CMAKE_SYSTEM_NAME MATCHES "^(HarmonyOS|OHOS|OpenHarmony)$")
     target_sources(audio_core PRIVATE
-        sink/cubeb_sink.cpp
-        sink/cubeb_sink.h)
+        sink/ohaudio_renderer.cpp
+        sink/ohaudio_renderer.h
+        sink/ohaudio_sink.cpp
+        sink/ohaudio_sink.h)
 
-    target_link_libraries(audio_core PRIVATE cubeb::cubeb)
-    target_compile_definitions(audio_core PRIVATE HAVE_CUBEB=1)
+    target_link_libraries(audio_core PRIVATE ohaudio)
+    target_compile_definitions(audio_core PRIVATE HAVE_OHAUDIO=1)
+else()
+    if (ENABLE_CUBEB)
+        target_sources(audio_core PRIVATE
+            sink/cubeb_sink.cpp
+            sink/cubeb_sink.h)
+
+        target_link_libraries(audio_core PRIVATE cubeb::cubeb)
+        target_compile_definitions(audio_core PRIVATE HAVE_CUBEB=1)
+    endif()
+
+    target_sources(audio_core PRIVATE
+        sink/sdl3_sink.cpp
+        sink/sdl3_sink.h)
+
+    target_link_libraries(audio_core PRIVATE SDL3::SDL3)
+    target_compile_definitions(audio_core PRIVATE HAVE_SDL3)
 endif()
-
-target_sources(audio_core PRIVATE
-    sink/sdl3_sink.cpp
-    sink/sdl3_sink.h)
-
-target_link_libraries(audio_core PRIVATE SDL3::SDL3)
-target_compile_definitions(audio_core PRIVATE HAVE_SDL3)
 
 create_target_directory_groups(audio_core)

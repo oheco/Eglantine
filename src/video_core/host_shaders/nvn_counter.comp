@@ -50,7 +50,8 @@ void main() {
         for (uint i = 0u; i < count; ++i) {
             const uint kind = (program[i >> 4u] >> ((i & 15u) * 2u)) & 3u;
             if (kind == 0u) {
-                Add(low, high, data[base + query * 2u], data[base + query * 2u + 1u]);
+                const uint word = base + query * (mode == 5u ? 4u : 2u);
+                Add(low, high, data[word], data[word + 1u]);
                 ++query;
             } else if (kind == 1u) {
                 low = 0u;

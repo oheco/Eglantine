@@ -94,8 +94,7 @@ public:
         legacy_paths.insert_or_assign(legacy_path, new_path);
     }
 
-    void Reinitialize(fs::path eden_path = {}) {
-        fs::path eden_path_cache;
+    void Reinitialize(fs::path eden_path = {}, fs::path eden_path_cache = {}) {
         fs::path eden_path_config;
 #ifdef _WIN32
         eden_path = GetExeDirectory() / PORTABLE_DIR;
@@ -121,14 +120,18 @@ public:
         eden_path_cache = eden_path / CACHE_DIR;
         eden_path_config = eden_path / CONFIG_DIR;
 #else
-        eden_path = GetCurrentDir() / PORTABLE_DIR;
-        if (!Exists(eden_path) || !IsDir(eden_path)) {
-            eden_path = GetDataDirectory("XDG_DATA_HOME") / EDEN_DIR;
-            eden_path_cache = GetDataDirectory("XDG_CACHE_HOME") / EDEN_DIR;
-            eden_path_config = GetDataDirectory("XDG_CONFIG_HOME") / EDEN_DIR;
-        } else {
-            eden_path_cache = eden_path / CACHE_DIR;
+        if (!eden_path_cache.empty()) {
             eden_path_config = eden_path / CONFIG_DIR;
+        } else {
+            eden_path = GetCurrentDir() / PORTABLE_DIR;
+            if (!Exists(eden_path) || !IsDir(eden_path)) {
+                eden_path = GetDataDirectory("XDG_DATA_HOME") / EDEN_DIR;
+                eden_path_cache = GetDataDirectory("XDG_CACHE_HOME") / EDEN_DIR;
+                eden_path_config = GetDataDirectory("XDG_CONFIG_HOME") / EDEN_DIR;
+            } else {
+                eden_path_cache = eden_path / CACHE_DIR;
+                eden_path_config = eden_path / CONFIG_DIR;
+            }
         }
 #define LEGACY_PATH(titleName, upperName)                                                          \
     GenerateLegacyPath(EmuPath::titleName##Dir,                                                    \
@@ -271,6 +274,30 @@ fs::path RemoveTrailingSeparators(const fs::path& path) {
 void SetAppDirectory(const std::string& app_directory) {
     PathManagerImpl::GetInstance().Reinitialize(app_directory);
 }
+
+#ifdef __OHOS__
+bool SetAppDirectories(const fs::path& files, const fs::path& cache) {
+    if (!files.is_absolute() || !cache.is_absolute()) {
+        return false;
+    }
+    std::error_code error;
+    const auto data_root = fs::canonical(files, error);
+    if (error || !fs::is_directory(data_root, error)) {
+        return false;
+    }
+    const auto cache_root = fs::canonical(cache, error);
+    if (error || !fs::is_directory(cache_root, error)) {
+        return false;
+    }
+    const auto [data_part, cache_part] = std::mismatch(data_root.begin(), data_root.end(),
+                                                       cache_root.begin(), cache_root.end());
+    if (data_part == data_root.end() || cache_part == cache_root.end()) {
+        return false;
+    }
+    PathManagerImpl::GetInstance().Reinitialize(data_root / EDEN_DIR, cache_root / EDEN_DIR);
+    return true;
+}
+#endif
 
 const fs::path& GetEdenPath(EdenPath eden_path) {
     return PathManagerImpl::GetInstance().GetEdenPathImpl(eden_path);

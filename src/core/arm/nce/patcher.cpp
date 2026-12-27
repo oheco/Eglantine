@@ -12,6 +12,9 @@
 #include "core/arm/nce/arm_nce.h"
 #include "core/arm/nce/guest_context.h"
 #include "core/arm/nce/instructions.h"
+#ifdef __OHOS__
+#include "core/arm/nce/ohos_signals.h"
+#endif
 #include "core/arm/nce/patcher.h"
 #include "core/core.h"
 #include "core/core_timing.h"
@@ -27,7 +30,28 @@ using namespace oaknut::util;
 using NativeExecutionParameters = Kernel::KThread::NativeExecutionParameters;
 
 constexpr size_t MaxRelativeBranch = 128_MiB;
+#ifdef __OHOS__
+extern "C" void EglantineNceLookup();
+static_assert(thread_slots.size() == 16);
+constexpr u32 ModuleCodeIndex = 0;
+#else
 constexpr u32 ModuleCodeIndex = 0x24 / sizeof(u32);
+#endif
+
+static void LoadThreadParameters(oaknut::VectorCodeGenerator& cg, oaknut::XReg dest) {
+#ifdef __OHOS__
+    cg.STP(X16, X30, SP, PRE_INDEXED, -16);
+    cg.MOV(X16, reinterpret_cast<u64>(thread_slots.data()));
+    cg.MOV(X30, reinterpret_cast<u64>(&EglantineNceLookup));
+    cg.BLR(X30);
+    if (dest.index() != 16) {
+        cg.MOV(dest, X16);
+    }
+    cg.LDP(dest.index() == 16 ? XZR : X16, dest.index() == 30 ? XZR : X30, SP, POST_INDEXED, 16);
+#else
+    cg.MRS(dest, oaknut::SystemReg::TPIDR_EL0);
+#endif
+}
 
 Patcher::Patcher() : c(m_patch_instructions), c_pre(m_patch_instructions_pre) {
     c.dw(0);
@@ -118,6 +142,21 @@ bool Patcher::PatchText(std::span<const u8> program_image, const Kernel::CodeSet
             continue;
         }
 
+#ifdef __OHOS__
+        if (auto mrs = MRS{inst}; mrs.Verify() && mrs.GetRt() == 31 &&
+            (mrs.GetSystemReg() == TpidrroEl0 || mrs.GetSystemReg() == TpidrEl0 ||
+             mrs.GetSystemReg() == CntpctEl0 || mrs.GetSystemReg() == CntvctEl0 ||
+             mrs.GetSystemReg() == CntfrqEl0)) {
+            bool pre_buffer = false;
+            const auto next = AddRelocations(pre_buffer);
+            if (pre_buffer) {
+                BranchToModulePre(next);
+            } else {
+                BranchToModule(next);
+            }
+            continue;
+        }
+#endif
         if (auto mrs = MRS{inst};
             mrs.Verify() && (mrs.GetSystemReg() == TpidrroEl0 || mrs.GetSystemReg() == TpidrEl0)) {
             const auto src_reg = mrs.GetSystemReg() == TpidrroEl0 ? oaknut::SystemReg::TPIDRRO_EL0
@@ -133,7 +172,11 @@ bool Patcher::PatchText(std::span<const u8> program_image, const Kernel::CodeSet
             continue;
         }
 
-        if (auto mrs = MRS{inst}; mrs.Verify() && mrs.GetSystemReg() == CntpctEl0) {
+        if (auto mrs = MRS{inst}; mrs.Verify() && (mrs.GetSystemReg() == CntpctEl0
+#ifdef __OHOS__
+                                                   || mrs.GetSystemReg() == CntvctEl0
+#endif
+                                                   )) {
             bool pre_buffer = false;
             auto ret = AddRelocations(pre_buffer);
             if (pre_buffer) {
@@ -381,7 +424,7 @@ size_t Patcher::GetPreSectionSize() const noexcept {
 
 void Patcher::WriteLoadContext(oaknut::VectorCodeGenerator& cg) {
     cg.STR(X30, SP, 8);
-    cg.MRS(X30, oaknut::SystemReg::TPIDR_EL0);
+    LoadThreadParameters(cg, X30);
     cg.LDR(X30, X30, offsetof(NativeExecutionParameters, native_context));
 
     cg.LDR(W0, X30, offsetof(GuestContext, fpsr));
@@ -406,7 +449,7 @@ void Patcher::WriteLoadContext(oaknut::VectorCodeGenerator& cg) {
 
 void Patcher::WriteSaveContext(oaknut::VectorCodeGenerator& cg) {
     cg.STR(X30, SP, 8);
-    cg.MRS(X30, oaknut::SystemReg::TPIDR_EL0);
+    LoadThreadParameters(cg, X30);
     cg.LDR(X30, X30, offsetof(NativeExecutionParameters, native_context));
 
     for (int i = 0; i <= 28; i += 2) {
@@ -445,7 +488,7 @@ void Patcher::WriteSvcTrampoline(ModuleDestLabel module_dest, u32 svc_id, oaknut
     cg.LDR(X30, SP, POST_INDEXED, 16);
 
     oaknut::Label pc_after_svc;
-    cg.MRS(X1, oaknut::SystemReg::TPIDR_EL0);
+    LoadThreadParameters(cg, X1);
     cg.LDR(X1, X1, offsetof(NativeExecutionParameters, native_context));
     cg.LDR(X2, pc_after_svc);
     cg.STR(X2, X1, offsetof(GuestContext, pc));
@@ -468,7 +511,9 @@ void Patcher::WriteSvcTrampoline(ModuleDestLabel module_dest, u32 svc_id, oaknut
     static_assert(offsetof(HostContext, host_sp) + 8 == offsetof(HostContext, host_tpidr_el0));
     cg.LDP(X2, X3, X1, offsetof(HostContext, host_sp));
     cg.MOV(SP, X2);
+#ifndef __OHOS__
     cg.MSR(oaknut::SystemReg::TPIDR_EL0, X3);
+#endif
 
     static constexpr size_t HOST_REGS_OFF = offsetof(HostContext, host_saved_regs);
     static constexpr size_t HOST_VREGS_OFF = offsetof(HostContext, host_saved_vregs);
@@ -490,7 +535,7 @@ void Patcher::WriteSvcTrampoline(ModuleDestLabel module_dest, u32 svc_id, oaknut
         curr_patch->m_trampolines.push_back({cg.offset(), module_dest});
     }
 
-    cg.MRS(X2, oaknut::SystemReg::TPIDR_EL0);
+    LoadThreadParameters(cg, X2);
     cg.LDR(X2, X2, offsetof(NativeExecutionParameters, native_context));
     cg.ADD(X0, X2, offsetof(GuestContext, host_ctx));
     cg.STR(X30, X0, offsetof(HostContext, host_saved_regs) + 11 * sizeof(u64));
@@ -500,7 +545,7 @@ void Patcher::WriteSvcTrampoline(ModuleDestLabel module_dest, u32 svc_id, oaknut
     cg.LDR(X30, SP, POST_INDEXED, 16);
 
     cg.STR(X1, SP, PRE_INDEXED, -16);
-    cg.MRS(X1, oaknut::SystemReg::TPIDR_EL0);
+    LoadThreadParameters(cg, X1);
     cg.LDR(X1, X1, offsetof(NativeExecutionParameters, native_context));
     cg.LDR(X30, X1, offsetof(GuestContext, cpu_registers) + sizeof(u64) * 30);
     cg.LDR(X1, SP, POST_INDEXED, 16);
@@ -521,7 +566,7 @@ void Patcher::WriteSvcTrampoline(ModuleDestLabel module_dest, u32 svc_id, oaknut
 
 void Patcher::WriteMrsHandler(ModuleDestLabel module_dest, oaknut::XReg dest_reg,
                               oaknut::SystemReg src_reg, oaknut::VectorCodeGenerator& cg) {
-    cg.MRS(dest_reg, oaknut::SystemReg::TPIDR_EL0);
+    LoadThreadParameters(cg, dest_reg);
     if (src_reg == oaknut::SystemReg::TPIDRRO_EL0) {
         cg.LDR(dest_reg, dest_reg, offsetof(NativeExecutionParameters, tpidrro_el0));
     } else {
@@ -538,7 +583,7 @@ void Patcher::WriteMsrHandler(ModuleDestLabel module_dest, oaknut::XReg src_reg,
     const auto scratch_reg = src_reg.index() == 0 ? X1 : X0;
     cg.STR(scratch_reg, SP, PRE_INDEXED, -16);
 
-    cg.MRS(scratch_reg, oaknut::SystemReg::TPIDR_EL0);
+    LoadThreadParameters(cg, scratch_reg);
     cg.STR(src_reg, scratch_reg, offsetof(NativeExecutionParameters, tpidr_el0));
 
     cg.LDR(scratch_reg, SP, POST_INDEXED, 16);
@@ -606,7 +651,7 @@ void Patcher::LockContext(oaknut::VectorCodeGenerator& cg) {
 
     cg.l(retry);
     cg.CLREX();
-    cg.MRS(X0, oaknut::SystemReg::TPIDR_EL0);
+    LoadThreadParameters(cg, X0);
     cg.ADD(X0, X0, offsetof(NativeExecutionParameters, lock));
 
     static_assert(SpinLockLocked == 0);
@@ -625,7 +670,7 @@ void Patcher::LockContext(oaknut::VectorCodeGenerator& cg) {
 void Patcher::UnlockContext(oaknut::VectorCodeGenerator& cg) {
     cg.STP(X0, X1, SP, PRE_INDEXED, -16);
 
-    cg.MRS(X0, oaknut::SystemReg::TPIDR_EL0);
+    LoadThreadParameters(cg, X0);
     cg.ADD(X0, X0, offsetof(NativeExecutionParameters, lock));
 
     cg.MOV(W1, SpinLockUnlocked);

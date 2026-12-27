@@ -258,6 +258,9 @@ endif()
 
 if (YUZU_TESTS)
     add_subdirectory(tests)
+    if (CMAKE_SYSTEM_NAME STREQUAL "HarmonyOS")
+        add_subdirectory(ohos)
+    endif()
 endif()
 
 if(YUZU_CMD)

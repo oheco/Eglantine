@@ -716,6 +716,19 @@ TEST_CASE("NVN indirect: a counter batch longer than one resolve dispatch keeps 
         engine.ResolveBatch(cmd, flight, batch, QUEUE, 1);
         engine.CopyAccumulator(cmd, QUEUE, *result, ACCUMULATOR);
     });
+    if (rig.PreciseOcclusion()) {
+        for (const auto& block : flight.blocks) {
+            std::vector<u64> samples(block.occlusion_used);
+            REQUIRE(vulkan->device->GetLogical().GetQueryResults(
+                        *block.occlusion, 0, block.occlusion_used, samples.size() * sizeof(u64),
+                        samples.data(), sizeof(u64), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) ==
+                    VK_SUCCESS);
+            for (size_t i = 0; i < samples.size(); ++i) {
+                CAPTURE(i);
+                CHECK(samples[i] == EngineRig::SAMPLES_PER_DRAW);
+            }
+        }
+    }
     result.Invalidate();
     const u8* data = result.Mapped().data();
     constexpr u64 DRAW = EngineRig::SAMPLES_PER_DRAW;
@@ -1278,7 +1291,7 @@ TEST_CASE("NVN indirect: a timestamp report inside an open render pass is writte
     }
 }
 
-TEST_CASE("NVN mesh indirect: in-pass graphics conversion writes commands and parameters",
+TEST_CASE("NVN mesh indirect: graphics or compute conversion writes commands and parameters",
           "[nvn]") {
     using namespace Vulkan;
     auto vulkan = MakeHeadlessVulkan();
@@ -1433,16 +1446,20 @@ TEST_CASE("NVN mesh indirect: in-pass graphics conversion writes commands and pa
     const bool converted = converter.RecordGraphicsConvert(
         cmd, *render_pass, 1, VK_SAMPLE_COUNT_1_BIT, *source, 0, stride, draws, 3, max_groups,
         *destination, 0, *parameters, 0);
-    REQUIRE(converted);
+    REQUIRE(converted == static_cast<bool>(device.GetPhysical().GetFeatures().vertexPipelineStoresAndAtomics));
     cmd.EndRenderPass();
+    if (!converted) {
+        converter.Convert(cmd, *source, 0, stride, draws, 3, max_groups, *destination, 0, *parameters, 0);
+    }
     const VkMemoryBarrier barrier{
         .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
         .pNext = nullptr,
         .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
         .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
     };
-    cmd.PipelineBarrier(VK_PIPELINE_STAGE_VERTEX_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0,
-                        barrier);
+    cmd.PipelineBarrier(converted ? VK_PIPELINE_STAGE_VERTEX_SHADER_BIT
+                                  : VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                        VK_PIPELINE_STAGE_HOST_BIT, 0, barrier);
     cmd.End();
     vk::Fence fence = logical.CreateFence({
         .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,

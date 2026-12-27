@@ -9,6 +9,11 @@
 #include <cstdio>
 
 #include <bit>
+#if defined(__OHOS__)
+#include <new>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 #include "dynarmic/backend/arm64/a64_address_space.h"
 #include "dynarmic/backend/arm64/a64_jitstate.h"
@@ -24,7 +29,17 @@
 
 namespace Dynarmic::Backend::Arm64 {
 
-AddressSpace::AddressSpace(std::size_t code_cache_size)
+#if defined(__OHOS__)
+static void SetCodePages(CodePtr address, std::size_t length, int permission) {
+    static const std::size_t page_size = static_cast<std::size_t>(getpagesize());
+    const auto offset = reinterpret_cast<std::uintptr_t>(address) % page_size;
+    if (mprotect(address - offset, offset + length, PROT_READ | permission) != 0) {
+        throw std::bad_alloc{};
+    }
+}
+#endif
+
+AddressSpace::AddressSpace(std::size_t code_cache_size, bool use_fastmem)
     : ir_block{IR::LocationDescriptor{0}}
     , code_cache_size(code_cache_size)
     , mem(code_cache_size)
@@ -33,10 +48,29 @@ AddressSpace::AddressSpace(std::size_t code_cache_size)
 {
     ASSERT(code_cache_size <= 128 * 1024 * 1024 && "code_cache_size > 128 MiB not currently supported");
 
-    exception_handler.Register(mem, code_cache_size);
-    exception_handler.SetFastmemCallback([this](u64 host_pc) {
-        return FastmemCallback(host_pc);
-    });
+    if (use_fastmem) {
+        exception_handler.Register(mem, code_cache_size);
+#if defined(__OHOS__)
+        if (exception_handler.SupportsFastmem()) {
+            using namespace oaknut::util;
+            const auto resolve = [](AddressSpace& space, u64 pc) -> u64 {
+                return space.FastmemCallback(pc).call_pc;
+            };
+            ABI_PushRegisters(code, ABI_CALLER_SAVE, 0);
+            code.MOV(X1, Xscratch0);
+            code.MOV(X0, std::bit_cast<u64>(this));
+            code.MOV(Xscratch0, std::bit_cast<u64>(Common::FptrCast(resolve)));
+            code.BLR(Xscratch0);
+            code.MOV(Xscratch0, X0);
+            ABI_PopRegisters(code, ABI_CALLER_SAVE, 0);
+            code.BR(Xscratch0);
+        }
+#else
+        exception_handler.SetFastmemCallback([this](u64 host_pc) {
+            return FastmemCallback(host_pc);
+        });
+#endif
+    }
 }
 
 AddressSpace::~AddressSpace() = default;
@@ -74,7 +108,9 @@ CodePtr AddressSpace::GetOrEmit(IR::LocationDescriptor descriptor) {
 }
 
 void AddressSpace::InvalidateBasicBlocks(const ::Common::unordered_set<IR::LocationDescriptor>& descriptors) {
+#if !defined(__OHOS__)
     UnprotectCodeMemory();
+#endif
 
     for (const auto& descriptor : descriptors) {
         const auto iter = block_entries.find(descriptor);
@@ -84,13 +120,24 @@ void AddressSpace::InvalidateBasicBlocks(const ::Common::unordered_set<IR::Locat
 
         RelinkForDescriptor(descriptor, nullptr);
 
+        if (fast_dispatch && DispatchSlot(descriptor).descriptor == descriptor.Value()) {
+            DispatchSlot(descriptor) = {};
+        }
         block_entries.erase(iter);
     }
 
+#if !defined(__OHOS__)
     ProtectCodeMemory();
+#endif
 }
 
 void AddressSpace::ClearCache() {
+#if defined(__OHOS__)
+    exception_handler.ClearFastmemSites(static_cast<std::size_t>(code.offset()));
+#endif
+    if (fast_dispatch) {
+        fast_dispatch->fill({});
+    }
     block_entries.clear();
     reverse_block_entries.clear();
     block_infos.clear();
@@ -107,7 +154,12 @@ EmittedBlockInfo AddressSpace::Emit(IR::Block block) {
         ClearCache();
     }
 
+#if defined(__OHOS__)
+    const auto write_size = code.offset() == prelude_info.end_of_prelude ? GetRemainingSize() : sizeof(u32);
+    SetCodePages(code.xptr<CodePtr>(), write_size, PROT_WRITE);
+#else
     UnprotectCodeMemory();
+#endif
 
     EmittedBlockInfo block_info = EmitArm64(code, std::move(block), GetEmitConfig(), fastmem_manager);
 
@@ -119,7 +171,14 @@ EmittedBlockInfo AddressSpace::Emit(IR::Block block) {
     RelinkForDescriptor(block.Location(), block_info.entry_point);
 
     mem.invalidate(reinterpret_cast<u32*>(block_info.entry_point), block_info.size);
+#if defined(__OHOS__)
+    for (const auto& [offset, patch] : block_info.fastmem_patch_info) {
+        exception_handler.MarkFastmemSite(std::bit_cast<u64>(block_info.entry_point + offset));
+    }
+    SetCodePages(block_info.entry_point, block_info.size, PROT_EXEC);
+#else
     ProtectCodeMemory();
+#endif
 
     RegisterNewBasicBlock(block, block_info);
 
@@ -301,10 +360,15 @@ void AddressSpace::RelinkForDescriptor(IR::LocationDescriptor target_descriptor,
             const EmittedBlockInfo& block_info = block_iter->second;
 
             if (auto relocation_iter = block_info.block_relocations.find(target_descriptor); relocation_iter != block_info.block_relocations.end()) {
+#if defined(__OHOS__)
+                SetCodePages(block_info.entry_point, block_info.size, PROT_WRITE);
+#endif
                 LinkBlockLinks(block_info.entry_point, target_ptr, relocation_iter->second);
+                mem.invalidate(reinterpret_cast<u32*>(block_info.entry_point), block_info.size);
+#if defined(__OHOS__)
+                SetCodePages(block_info.entry_point, block_info.size, PROT_EXEC);
+#endif
             }
-
-            mem.invalidate(reinterpret_cast<u32*>(block_info.entry_point), block_info.size);
         }
     }
 }

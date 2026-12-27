@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+if(CMAKE_CROSSCOMPILING OR NOT CMAKE_HOST_SYSTEM_NAME MATCHES "^(HarmonyOS|OHOS|OpenHarmony)$")
+    message(FATAL_ERROR "Build the runtime on its native HarmonyOS host")
+endif()
+if(CMAKE_HOST_SYSTEM_PROCESSOR STREQUAL "unknown")
+    execute_process(COMMAND uname -m OUTPUT_VARIABLE CMAKE_HOST_SYSTEM_PROCESSOR
+        OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+    set(CMAKE_SYSTEM_PROCESSOR "${CMAKE_HOST_SYSTEM_PROCESSOR}")
+endif()

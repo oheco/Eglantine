@@ -10,6 +10,9 @@
 #include <vector>
 
 #include "audio_core/sink/sink_details.h"
+#ifdef HAVE_OHAUDIO
+#include "audio_core/sink/ohaudio_sink.h"
+#endif
 #ifdef HAVE_CUBEB
 #include "audio_core/sink/cubeb_sink.h"
 #endif
@@ -34,6 +37,16 @@ struct SinkDetails {
 };
 
 constexpr SinkDetails sink_details[] = {
+#ifdef HAVE_OHAUDIO
+    SinkDetails{
+        Settings::AudioEngine::OHAudio,
+        [](std::string_view) -> std::unique_ptr<Sink> {
+            return std::make_unique<OHAudioSink>();
+        },
+        [](bool) { return std::vector<std::string>{}; },
+        []() { return 0u; },
+    },
+#endif
 #ifdef HAVE_CUBEB
     SinkDetails{
         Settings::AudioEngine::Cubeb,

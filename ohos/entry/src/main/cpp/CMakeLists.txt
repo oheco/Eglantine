@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.16)
+project(eglantine_host LANGUAGES CXX)
+
+add_library(eglantine_host SHARED host.cpp)
+target_compile_features(eglantine_host PRIVATE cxx_std_17)
+target_compile_options(eglantine_host PRIVATE -Wall -Wextra -fvisibility=hidden)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/arm64-v8a/libeglantine_core.so")
+    target_compile_definitions(eglantine_host PRIVATE EGLANTINE_PACKAGED_CORE=1)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/StarTide.nro")
+        enable_language(ASM)
+        configure_file(demo.S.in "${CMAKE_CURRENT_BINARY_DIR}/demo.S" @ONLY)
+        set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/demo.S" PROPERTIES
+            OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/StarTide.nro")
+        target_sources(eglantine_host PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/demo.S")
+        target_compile_definitions(eglantine_host PRIVATE EGLANTINE_PACKAGED_DEMO=1)
+    endif()
+endif()
+target_link_libraries(eglantine_host PRIVATE ace_napi.z native_window hilog_ndk.z ${CMAKE_DL_LIBS})

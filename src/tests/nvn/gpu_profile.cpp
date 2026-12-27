@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 
+#include <algorithm>
 #include <chrono>
 #include <memory>
 #include <set>
@@ -199,7 +200,7 @@ TEST_CASE("nvn gpu profile: ops mode measures each record up to the next one", "
     }
 }
 
-TEST_CASE("nvn gpu profile: ops mode measures every record of a command buffer of 20k records",
+TEST_CASE("nvn gpu profile: ops mode measures every record of a flight of 20k records",
           "[nvn]") {
     const auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
@@ -221,33 +222,35 @@ TEST_CASE("nvn gpu profile: ops mode measures every record of a command buffer o
     REQUIRE(flight->StampCapacity() == GP::Flight::OPS_CAPACITY);
     constexpr u32 RECORDS = 20000;
     static_assert(RECORDS > GP::Flight::CAPACITY);
-    Vulkan::vk::CommandBuffers buffers = pool.Allocate(1);
-    const VkCommandBuffer raw = buffers[0];
-    const Vulkan::vk::CommandBuffer cmd{raw, device.GetDispatchLoader()};
-    cmd.Begin({
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-        .pNext = nullptr,
-        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
-        .pInheritanceInfo = nullptr,
-    });
-    for (u32 i = 0; i < RECORDS; ++i) {
-        flight->MarkOp(cmd, static_cast<u16>(i % 7));
+    const u32 limit = (std::min)(RECORDS, flight->OpSegmentLimit());
+    REQUIRE(limit != 0);
+    for (u32 first = 0; first < RECORDS; first += limit) {
+        CAPTURE(first, limit);
+        Vulkan::vk::CommandBuffers buffers = pool.Allocate(1);
+        const VkCommandBuffer raw = buffers[0];
+        const Vulkan::vk::CommandBuffer cmd{raw, device.GetDispatchLoader()};
+        REQUIRE(cmd.TryBegin({
+            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+            .pNext = nullptr,
+            .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+            .pInheritanceInfo = nullptr,
+        }) == VK_SUCCESS);
+        for (u32 i = first; i < (std::min)(RECORDS, first + limit); ++i) {
+            flight->MarkOp(cmd, static_cast<u16>(i % 7));
+        }
+        flight->EndOps(cmd);
+        REQUIRE(cmd.TryEnd() == VK_SUCCESS);
+        const VkSubmitInfo submit{
+            .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+            .commandBufferCount = 1,
+            .pCommandBuffers = &raw,
+        };
+        REQUIRE(device.GetGraphicsQueue().Submit(submit) == VK_SUCCESS);
+        REQUIRE(device.GetLogical().WaitIdle() == VK_SUCCESS);
+        if (first + limit < RECORDS) {
+            flight->CollectSegment();
+        }
     }
-    flight->EndOps(cmd);
-    cmd.End();
-    const VkSubmitInfo submit{
-        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-        .pNext = nullptr,
-        .waitSemaphoreCount = 0,
-        .pWaitSemaphores = nullptr,
-        .pWaitDstStageMask = nullptr,
-        .commandBufferCount = 1,
-        .pCommandBuffers = &raw,
-        .signalSemaphoreCount = 0,
-        .pSignalSemaphores = nullptr,
-    };
-    Vulkan::vk::Check(device.GetGraphicsQueue().Submit(submit));
-    void(device.GetLogical().WaitIdle());
     profiler->Complete(*flight);
     REQUIRE(profiler->KindTotal(GP::Kind::Op).first == RECORDS);
 }

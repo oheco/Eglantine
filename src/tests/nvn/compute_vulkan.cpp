@@ -4471,6 +4471,47 @@ TEST_CASE("NVN vertex coverage: TRY_VTXCOV_BIGPOOL mirrors a pool over the stora
     REQUIRE(rig.context.Stats().ops_failed == 0);
 }
 
+TEST_CASE("NVN storage alignment: in-pass copies preserve guest offsets after inline updates",
+          "[nvn][compute][inline][storage-alignment]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    VertexMirrorRig rig(*vulkan, false, false, 0, std::nullopt, POOL_CPU_CACHED, false);
+    constexpr u64 cold = 0x5000;
+    constexpr u64 offset = 0x6010;
+    constexpr u32 first = 0x12344567;
+    constexpr u32 second = 0x65433210;
+    constexpr u32 updated = 0x76548421;
+    rig.SetVertex(cold / 4, first);
+    rig.SetVertex(offset / 4, second);
+    rig.context.CreateProgram(MakeVertexProgram(VERTEX_PROGRAM, CopyWordProgram()));
+    std::vector<u64> list;
+    VertexMirrorRig::PushTargetSetup(list, VERTEX_PROGRAM, 0, 256);
+    Push(list, VC::Op::SetRasterizerDiscard, VC::EnablePayload{.enable = 1});
+    const auto copy = [&](u64 from, u64 to) {
+        const std::array<VC::BufferRange, 2> ranges{
+            {{VERTEX_POOL_VA + from, 64}, {POOL_VA + to, 64}}};
+        Push(list, VC::Op::BindStorageBuffers,
+             VC::BindBuffersPayload{.stage = 0, .first = 0, .count = 2},
+             {reinterpret_cast<const u8*>(ranges.data()), sizeof(ranges)});
+        Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 4, .count = 3, .instance_count = 1});
+    };
+    copy(cold, 0x1000);
+    copy(offset, 0x1100);
+    VertexMirrorRig::PushInlineU32(list, VERTEX_POOL_VA + offset, updated);
+    copy(offset, 0x1200);
+    PushEnd(list);
+    rig.context.Submit(MakeSubmission(1, std::move(list), {VERTEX_PROGRAM, 1, 2}));
+    REQUIRE(rig.context.Wait(1, 60s));
+    CHECK(rig.context.Stats().ops_failed == 0);
+    CHECK(rig.context.Stats().ops_unsupported == 0);
+    CHECK(WordAt(rig.report, 0x1000) == first);
+    CHECK(WordAt(rig.report, 0x1100) == second);
+    CHECK(WordAt(rig.report, 0x1200) == updated);
+    CHECK(WordAt(rig.report, 0x1204) == 0xCDCDCDCD);
+}
+
 TEST_CASE("NVN draws advance through one snapshot and observe subsequent inline writes",
           "[nvn][uniform-snapshot][draw]") {
     auto vulkan = MakeHeadlessVulkan();

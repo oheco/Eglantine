@@ -354,8 +354,13 @@ static void* EmitExclusiveWrite128CallTrampoline(oaknut::CodeGenerator& code, co
 }
 
 A64AddressSpace::A64AddressSpace(const A64::UserConfig& conf)
-        : AddressSpace(conf.code_cache_size)
+        : AddressSpace(conf.code_cache_size, conf.fastmem_pointer.has_value())
         , conf(conf) {
+#if defined(__OHOS__)
+    if (conf.HasOptimization(OptimizationFlag::FastDispatch)) {
+        fast_dispatch = std::make_unique<DispatchTable>();
+    }
+#endif
     EmitPrelude();
 }
 
@@ -498,7 +503,7 @@ void A64AddressSpace::EmitPrelude() {
 
     prelude_info.return_to_dispatcher = code.xptr<void*>();
     {
-        oaknut::Label l_this, l_addr;
+        oaknut::Label l_this, l_addr, l_dispatch;
 
         code.LDAR(Wscratch0, Xhalt);
         code.CBNZ(Wscratch0, return_from_run_code);
@@ -508,6 +513,25 @@ void A64AddressSpace::EmitPrelude() {
             code.B(LE, return_from_run_code);
         }
 
+        if (fast_dispatch) {
+            oaknut::Label miss;
+            code.LDR(X1, Xstate, offsetof(A64JitState, pc));
+            code.LDR(X2, l_dispatch);
+            code.LDR(W0, Xstate, offsetof(A64JitState, fpcr));
+            code.UBFX(X3, X1, 2, DispatchIndexBits);
+            code.ADD(X2, X2, X3, LSL, 4);
+            code.MOV(Wscratch0, A64::LocationDescriptor::fpcr_mask);
+            code.LDP(X3, X4, X2, 0);
+            code.AND(X1, X1, A64::LocationDescriptor::pc_mask);
+            code.AND(W0, W0, Wscratch0);
+            code.ORR(X0, X1, X0, LSL, A64::LocationDescriptor::fpcr_shift);
+            code.CMP(X0, X3);
+            code.B(NE, miss);
+            code.CBZ(X4, miss);
+            code.BR(X4);
+            code.l(miss);
+        }
+
         code.LDR(X0, l_this);
         code.MOV(X1, Xstate);
         code.LDR(Xscratch0, l_addr);
@@ -515,7 +539,12 @@ void A64AddressSpace::EmitPrelude() {
         code.BR(X0);
 
         const auto fn = [](A64AddressSpace& self, A64JitState& context) -> CodePtr {
-            return self.GetOrEmit(context.GetLocationDescriptor());
+            const auto descriptor = context.GetLocationDescriptor();
+            const auto entry = self.GetOrEmit(descriptor);
+            if (self.fast_dispatch) {
+                self.DispatchSlot(descriptor) = {descriptor.Value(), entry};
+            }
+            return entry;
         };
 
         code.align(8);
@@ -523,6 +552,10 @@ void A64AddressSpace::EmitPrelude() {
         code.dx(std::bit_cast<u64>(this));
         code.l(l_addr);
         code.dx(std::bit_cast<u64>(Common::FptrCast(fn)));
+        if (fast_dispatch) {
+            code.l(l_dispatch);
+            code.dx(std::bit_cast<u64>(fast_dispatch->data()));
+        }
     }
 
     prelude_info.return_from_run_code = code.xptr<void*>();
@@ -554,7 +587,7 @@ void A64AddressSpace::EmitPrelude() {
 
     prelude_info.end_of_prelude = code.offset();
 
-    mem.invalidate_all();
+    mem.invalidate(mem.ptr(), static_cast<std::size_t>(prelude_info.end_of_prelude));
     ProtectCodeMemory();
 }
 

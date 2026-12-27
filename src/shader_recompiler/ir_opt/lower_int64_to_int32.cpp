@@ -224,9 +224,47 @@ void ConvertU32U64To32(IR::Block& block, IR::Inst& inst) {
     inst.ReplaceUsesWith(Unpack(ir, inst.Arg(0)).first);
 }
 
+IR::F32 Int64ToFloat32NearestEven(IR::IREmitter& ir, IR::U32 lo, IR::U32 hi, bool is_signed) {
+    const IR::U32 zero = ir.Imm32(0U);
+    const IR::U32 one = ir.Imm32(1U);
+    const IR::U32 sign = is_signed ? ir.BitwiseAnd(hi, ir.Imm32(0x80000000U)) : zero;
+    if (is_signed) {
+        const IR::U1 negative = ir.INotEqual(sign, zero);
+        const IR::U32 carry{ir.Select(ir.IEqual(lo, zero), one, zero)};
+        lo = IR::U32{ir.Select(negative, ir.INeg(lo), lo)};
+        hi = IR::U32{ir.Select(negative, ir.IAdd(ir.BitwiseNot(hi), carry), hi)};
+    }
+
+    const IR::U1 wide = ir.INotEqual(hi, zero);
+    const IR::U32 upper{ir.Select(wide, hi, lo)};
+    const IR::U32 lower{ir.Select(wide, lo, zero)};
+    const IR::U1 is_zero = ir.IEqual(upper, zero);
+    const IR::U32 msb{ir.Select(is_zero, zero, ir.FindUMsb(upper))};
+    const IR::U32 shift{ir.ISub(ir.Imm32(31U), msb)};
+    const IR::U32 lower_bits{ir.ShiftRightLogical(ir.ShiftRightLogical(lower, one), msb)};
+    const IR::U32 normalized = ir.BitwiseOr(ir.ShiftLeftLogical(upper, shift), lower_bits);
+
+    const IR::U32 mantissa{ir.ShiftRightLogical(normalized, ir.Imm32(8U))};
+    const IR::U32 remainder = ir.BitwiseAnd(normalized, ir.Imm32(0xffU));
+    const IR::U32 halfway = ir.Imm32(0x80U);
+    const IR::U1 odd = ir.INotEqual(ir.BitwiseAnd(mantissa, one), zero);
+    const IR::U1 sticky = ir.INotEqual(ir.ShiftLeftLogical(lower, shift), zero);
+    const IR::U1 tie_up = ir.LogicalAnd(ir.IEqual(remainder, halfway), ir.LogicalOr(sticky, odd));
+    const IR::U1 round_up = ir.LogicalOr(ir.IGreaterThan(remainder, halfway, false), tie_up);
+    const IR::U32 rounded{ir.IAdd(mantissa, IR::U32{ir.Select(round_up, one, zero)})};
+    const IR::U32 bias{ir.Select(wide, ir.Imm32(126U + 32U), ir.Imm32(126U))};
+    const IR::U32 exponent{ir.IAdd(msb, bias)};
+    const IR::U32 bits{ir.IAdd(ir.ShiftLeftLogical(exponent, ir.Imm32(23U)), rounded)};
+    return ir.BitCast<IR::F32>(IR::U32{ir.Select(is_zero, zero, ir.BitwiseOr(sign, bits))});
+}
+
 void IntToFloat64To32(IR::Block& block, IR::Inst& inst, bool is_signed, size_t dest_bitsize) {
     IR::IREmitter ir(block, IR::Block::InstructionList::s_iterator_to(inst));
     const auto [lo, hi]{Unpack(ir, inst.Arg(0))};
+    if (dest_bitsize == 32 && inst.Flags<IR::FpControl>().rounding == IR::FpRounding::RN) {
+        inst.ReplaceUsesWith(Int64ToFloat32NearestEven(ir, lo, hi, is_signed));
+        return;
+    }
     const IR::F32 low{ir.ConvertUToF(32, 32, lo)};
     const IR::F32 high{is_signed ? IR::F32{ir.ConvertSToF(32, 32, hi)}
                                  : IR::F32{ir.ConvertUToF(32, 32, hi)}};

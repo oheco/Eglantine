@@ -1,0 +1,20 @@
+{
+  "dav1d": {
+    "archive": "dav1d-1.6.0.tar.xz",
+    "version": "1.6.0",
+    "url": "https://download.videolan.org/pub/videolan/dav1d/1.6.0/dav1d-1.6.0.tar.xz",
+    "sha256": "bf6e056c1260cd0de03bacc41a49c738809750c7c3544ec2629070dc512562b7",
+    "license": "BSD-2-Clause",
+    "notice": "dav1d-1.6.0/COPYING",
+    "patches": []
+  },
+  "meson": {
+    "archive": "meson-1.9.0.tar.gz",
+    "version": "1.9.0",
+    "url": "https://files.pythonhosted.org/packages/0a/8a/8315a2711dd269533019d7fdad1cf79416aadff454c539c2da88bc6e7200/meson-1.9.0.tar.gz",
+    "sha256": "cd27277649b5ed50d19875031de516e270b22e890d9db65ed9af57d18ebc498d",
+    "license": "Apache-2.0 (build tool only)",
+    "notice": "meson-1.9.0/COPYING",
+    "patches": []
+  }
+}

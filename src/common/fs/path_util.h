@@ -156,6 +156,11 @@ template <typename Path>
 
 void SetAppDirectory(const std::string& app_directory);
 
+#ifdef __OHOS__
+[[nodiscard]] bool SetAppDirectories(const std::filesystem::path& files,
+                                     const std::filesystem::path& cache);
+#endif
+
 [[nodiscard]] const std::filesystem::path& GetEdenPath(EdenPath eden_path);
 
 [[nodiscard]] const std::filesystem::path& GetLegacyPath(EmuPath legacy_path);

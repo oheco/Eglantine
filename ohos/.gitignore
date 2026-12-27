@@ -1,0 +1,11 @@
+.hvigor/
+.cxx/
+build/
+node_modules/
+oh_modules/
+entry/libs/
+*.hap
+*.p12
+*.p7b
+*.cer
+local.properties

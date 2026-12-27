@@ -68,7 +68,8 @@ SOFTWARE.
 #else
 #define NX_CRC32C_TARGET
 #endif
-#elif defined(__aarch64__) || defined(_M_ARM64)
+#elif (defined(__aarch64__) || defined(_M_ARM64)) && \
+      !(defined(__OHOS__) && defined(__clang__) && __clang_major__ <= 15 && !defined(__ARM_FEATURE_CRC32))
 #define NX_CRC32C_ARM 1
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>

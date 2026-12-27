@@ -1993,7 +1993,8 @@ TEST_CASE("MKW sparse row binds preserve distinct neighboring tiles", "[nvn][mkw
     for (u32 tile = 0; tile < 3; ++tile) {
         CHECK(read(tile) == texels[tile]);
     }
-    CHECK(rig.context.Stats().virtual_sparse_binds == 1);
+    const bool separate_tiles = vulkan->device->GetModelName().starts_with("Maleoon");
+    CHECK(rig.context.Stats().virtual_sparse_binds == (separate_tiles ? 3 : 1));
     rig.context.MapVirtual(VIRTUAL_POOL, {{TILE, 0, 0, TILE}});
     CHECK(read(1) == std::vector<u8>(TILE, 0));
     CHECK(read(0) == texels[0]);

@@ -745,7 +745,8 @@ ImageViewType RenderTargetImageViewType(const ImageInfo& info) noexcept {
 boost::container::small_vector<ImageCopy, 16> MakeShrinkImageCopies(const ImageInfo& dst,
                                                                     const ImageInfo& src,
                                                                     SubresourceBase base,
-                                                                    u32 up_scale, u32 down_shift) {
+                                                                    u32 up_scale, u32 down_shift,
+                                                                    u32 down_divisor) {
     ASSERT(dst.resources.levels >= src.resources.levels);
 
     const bool is_dst_3d = dst.type == ImageType::e3D;
@@ -788,9 +789,9 @@ boost::container::small_vector<ImageCopy, 16> MakeShrinkImageCopies(const ImageI
         if (is_dst_3d) {
             copy.extent.depth = src.size.depth;
         }
-        copy.extent.width = std::max<u32>((copy.extent.width * up_scale) >> down_shift, 1);
+        copy.extent.width = std::max<u32>(((copy.extent.width * up_scale) >> down_shift) / down_divisor, 1);
         if (both_2d) {
-            copy.extent.height = std::max<u32>((copy.extent.height * up_scale) >> down_shift, 1);
+            copy.extent.height = std::max<u32>(((copy.extent.height * up_scale) >> down_shift) / down_divisor, 1);
         }
     }
     return copies;

@@ -92,7 +92,15 @@ struct EnumMetadata {
         return (std::vector<std::pair<std::string_view, NAME>>{PAIR(NAME, __VA_ARGS__)}).back().second; \
     }
 
-enum class AudioEngine : u32 { Auto, Cubeb, Sdl3, Null, };
+enum class AudioEngine : u32 {
+    Auto,
+    Cubeb,
+    Sdl3,
+    Null,
+#ifdef __OHOS__
+    OHAudio,
+#endif
+};
 template<>
 inline std::vector<std::pair<std::string_view, AudioEngine>> EnumMetadata<AudioEngine>::Canonicalizations() {
     return {
@@ -100,6 +108,9 @@ inline std::vector<std::pair<std::string_view, AudioEngine>> EnumMetadata<AudioE
         {"cubeb", AudioEngine::Cubeb},
         {"sdl3", AudioEngine::Sdl3},
         {"null", AudioEngine::Null},
+#ifdef __OHOS__
+        {"ohaudio", AudioEngine::OHAudio},
+#endif
     };
 }
 template<>
@@ -112,7 +123,11 @@ inline AudioEngine EnumMetadata<AudioEngine>::GetFirst() {
 }
 template<>
 inline AudioEngine EnumMetadata<AudioEngine>::GetLast() {
+#ifdef __OHOS__
+    return AudioEngine::OHAudio;
+#else
     return AudioEngine::Null;
+#endif
 }
 
 ENUM(AudioMode, Mono, Stereo, Surround);

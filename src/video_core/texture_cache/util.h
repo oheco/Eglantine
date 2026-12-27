@@ -65,7 +65,7 @@ struct OverlapResult {
 
 [[nodiscard]] boost::container::small_vector<ImageCopy, 16> MakeShrinkImageCopies(
     const ImageInfo& dst, const ImageInfo& src, SubresourceBase base, u32 up_scale = 1,
-    u32 down_shift = 0);
+    u32 down_shift = 0, u32 down_divisor = 1);
 
 [[nodiscard]] boost::container::small_vector<ImageCopy, 16> MakeReinterpretImageCopies(
     const ImageInfo& src, u32 up_scale = 1, u32 down_shift = 0);

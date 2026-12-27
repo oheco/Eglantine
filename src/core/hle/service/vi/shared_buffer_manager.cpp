@@ -25,6 +25,9 @@
 #include "core/hle/service/vi/vi_results.h"
 #include "video_core/gpu.h"
 #include "video_core/host1x/host1x.h"
+#ifdef __OHOS__
+#include "video_core/renderer_base.h"
+#endif
 
 namespace Service::VI {
 
@@ -261,6 +264,9 @@ Result SharedBufferManager::CreateSession(Kernel::KProcess* owner_process, u64* 
         if (!m_buffer_page_group) {
             R_TRY(AllocateSharedBufferMemory(std::addressof(m_buffer_page_group), m_system,
                                              SharedBufferSize));
+#ifdef __OHOS__
+            m_system.Renderer().EnableAppletCapture();
+#endif
 
             m_buffer_id = m_next_buffer_id++;
 

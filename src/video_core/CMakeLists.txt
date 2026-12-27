@@ -274,6 +274,8 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_debug.h
     renderer_vulkan/nvn/nvn_diag_textures.cpp
     renderer_vulkan/nvn/nvn_diag_textures.h
+    renderer_vulkan/nvn/nvn_discard_store.cpp
+    renderer_vulkan/nvn/nvn_discard_store.h
     renderer_vulkan/nvn/nvn_draw.cpp
     renderer_vulkan/nvn/nvn_draw.h
     renderer_vulkan/nvn/nvn_draw_clear.cpp

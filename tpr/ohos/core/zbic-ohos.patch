@@ -1,0 +1,14 @@
+diff --git a/src/zstd.c b/src/zstd.c
+--- a/src/zstd.c
++++ b/src/zstd.c
+@@ -47712,6 +47712,9 @@
+   unsigned d;
+ } COVER_ctx_t;
+-
++
++#ifdef __OHOS__
++#undef _GNU_SOURCE
++#endif
+ #if !defined(_GNU_SOURCE) && !defined(__APPLE__) && !defined(_MSC_VER)
+ /* C90 only offers qsort() that needs a global context. */
+ static COVER_ctx_t *g_coverCtx = NULL;

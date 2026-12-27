@@ -27,6 +27,7 @@
 #include "video_core/nvn/shader/nvn_driver_layout.h"
 #include "video_core/nvn/shader/nvn_handle_program.h"
 #include "video_core/nvn/shader/nvn_program_map.h"
+#include "video_core/renderer_vulkan/nvn/nvn_discard_store.h"
 
 namespace {
 
@@ -538,14 +539,14 @@ struct Translated {
     Shader::IR::Program program;
 };
 
-std::unique_ptr<Translated> Translate(ShaderStage stage, std::span<const Instruction> code) {
+std::unique_ptr<Translated> Translate(ShaderStage stage, std::span<const Instruction> code,
+                                      Shader::HostTranslateInfo host = MakeReferenceHostInfo()) {
     auto result = std::make_unique<Translated>();
     const auto binary = MakeBinary(stage, code);
     result->lowered = PrepareNvnProgram(binary.View(stage));
     REQUIRE(result->lowered->error.empty());
     result->env = std::make_unique<NvnEnvironment>(result->lowered);
-    result->program =
-        TranslateNvnStage(result->pools, *result->env, MakeReferenceHostInfo());
+    result->program = TranslateNvnStage(result->pools, *result->env, host);
     return result;
 }
 
@@ -709,6 +710,73 @@ TEST_CASE("NVN vertex programs read c0[0x644] as the draw's base instance", "[nv
     CHECK(vertex->program.info.loads[Shader::IR::Attribute::BaseInstance]);
     const auto fragment = Translate(ShaderStage::Fragment, program);
     CHECK_FALSE(fragment->program.info.loads[Shader::IR::Attribute::BaseInstance]);
+}
+
+TEST_CASE("NVN discard store accepts only a supported single word write", "[nvn][shaders]") {
+    using Vulkan::Nvn::TranslateDiscardStore;
+    constexpr Instruction Low{{0xff027624, 0x00004400, 0x078e00ff, 0x000fe200}};
+    constexpr Instruction High{{0xff037624, 0x00004500, 0x078e00ff, 0x000fe200}};
+    constexpr Instruction Value{{0xff067810, 0x00001337, 0x07ffe0ff, 0x000fe200}};
+    constexpr Instruction Store{{0x02007386, 0x00000006, 0x0010a900, 0x000fe200}};
+    const auto emit = [](std::span<const Instruction> program, bool aliasing = true) {
+        auto host = MakeReferenceHostInfo();
+        host.support_int64 = false;
+        host.support_float64 = false;
+        host.min_ssbo_alignment = 256;
+        auto profile = MakeReferenceProfile();
+        profile.support_descriptor_aliasing = aliasing;
+        profile.support_int64 = false;
+        profile.support_int64_atomics = false;
+        profile.support_shared_int64_atomics = false;
+        profile.min_ssbo_alignment = host.min_ssbo_alignment;
+        auto vertex = Translate(ShaderStage::Vertex, program, host);
+        const StageInfo stages[] = {{ShaderStage::Vertex, vertex->program.info}};
+        auto layout = BuildDescriptorLayout(stages, {.descriptor_aliasing = aliasing});
+        Shader::Backend::Bindings bindings;
+        Shader::RuntimeInfo runtime_info;
+        runtime_info.previous_stage_stores.mask.set();
+        auto code = Shader::Backend::SPIRV::EmitSPIRV(profile, runtime_info, vertex->program, bindings);
+        return std::pair{std::move(code), std::move(layout)};
+    };
+    const auto [code, layout] = emit(std::array{Low, High, Value, Store, Exit});
+    INFO(DescribeLayout(layout));
+    REQUIRE_FALSE(layout.bindings.empty());
+    const auto original = code;
+    const auto replay = TranslateDiscardStore(code, layout);
+    REQUIRE(replay.has_value());
+    CHECK_FALSE(replay->per_instance);
+    CHECK(replay->fragment != code);
+    CHECK(code == original);
+
+    auto invalid = layout;
+    invalid.requires_guest_warp = true;
+    CHECK_FALSE(TranslateDiscardStore(code, invalid));
+    invalid = layout;
+    invalid.uses_bindless_table = true;
+    CHECK_FALSE(TranslateDiscardStore(code, invalid));
+    invalid = layout;
+    invalid.uses_raw_global_memory = true;
+    CHECK_FALSE(TranslateDiscardStore(code, invalid));
+    invalid = layout;
+    invalid.bindings.front().is_atomic_target = true;
+    CHECK_FALSE(TranslateDiscardStore(code, invalid));
+    invalid = layout;
+    invalid.bindings.front().count = 2;
+    CHECK_FALSE(TranslateDiscardStore(code, invalid));
+    CHECK_FALSE(TranslateDiscardStore(code, {}));
+    CHECK_FALSE(TranslateDiscardStore(std::span{code}.first(code.size() - 1), layout));
+    auto damaged = code;
+    damaged[1] = 0x00010300;
+    CHECK_FALSE(TranslateDiscardStore(damaged, layout));
+    damaged = code;
+    damaged[5] &= 0xffffU;
+    CHECK_FALSE(TranslateDiscardStore(damaged, layout));
+    const auto [vector_code, vector_layout] = emit(std::array{Low, High, Value, Store, Exit}, false);
+    CHECK_FALSE(TranslateDiscardStore(vector_code, vector_layout));
+    const auto [empty, empty_layout] = emit(std::array{Exit});
+    CHECK_FALSE(TranslateDiscardStore(empty, empty_layout));
+    const auto [twice, twice_layout] = emit(std::array{Low, High, Value, Store, Store, Exit});
+    CHECK_FALSE(TranslateDiscardStore(twice, twice_layout));
 }
 
 TEST_CASE("NVN layout reports unsupported handle words", "[nvn][shaders]") {

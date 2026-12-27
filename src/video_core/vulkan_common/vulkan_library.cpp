@@ -35,6 +35,8 @@ std::shared_ptr<Common::DynamicLibrary> OpenLibrary(
             break;
         }
     }
+#elif defined(__OHOS__)
+    void(library->Open("libvulkan.so"));
 #else
     std::string filename = Common::DynamicLibrary::GetVersionedFilename("vulkan", 1);
     LOG_DEBUG(Render_Vulkan, "Trying Vulkan library: {}", filename);

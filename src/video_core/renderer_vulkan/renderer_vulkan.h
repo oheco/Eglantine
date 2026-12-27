@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <string>
@@ -127,7 +128,12 @@ private:
 #endif
     std::optional<TurboMode> turbo_mode;
 
+#ifdef __OHOS__
+    AppletCaptureSlots capture_slots;
+    std::array<Frame, 2> applet_frames{};
+#else
     Frame applet_frame;
+#endif
 
     std::optional<Nvn::Context> nvn_context;
 };

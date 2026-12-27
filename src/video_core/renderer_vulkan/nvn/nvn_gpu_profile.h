@@ -108,6 +108,8 @@ public:
     [[nodiscard]] u32 StampCapacity() const noexcept {
         return Capacity(per_op);
     }
+    [[nodiscard]] u32 OpSegmentLimit() const noexcept;
+    void CollectSegment();
     void MarkOp(vk::CommandBuffer cmd, u16 op, bool inside_render_pass = false);
     void EndOps(vk::CommandBuffer cmd);
     void NoteSubmitted(u64 cpu_us, u32 queue);
@@ -131,6 +133,7 @@ private:
     u32 used{0};
     u32 dropped{0};
     std::vector<Interval> intervals;
+    std::vector<u64> collected;
     struct SegmentSubmit {
         u64 cpu_us;
         u32 queue;

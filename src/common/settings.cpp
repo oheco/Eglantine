@@ -193,6 +193,11 @@ bool IsGPUFenceBehaviorAccurate() {
 }
 
 bool IsFastmemEnabled() {
+#ifdef __OHOS__
+    if (!values.cpuopt_fastmem.GetValue() || getpagesize() != 4096) {
+        return false;
+    }
+#endif
     if (values.cpu_accuracy.GetValue() == Settings::CpuAccuracy::Debugging)
         return bool(values.cpuopt_fastmem);
     else if (values.cpu_accuracy.GetValue() == CpuAccuracy::Unsafe)

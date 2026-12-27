@@ -183,6 +183,27 @@ Flight::~Flight() {
     }
 }
 
+u32 Flight::OpSegmentLimit() const noexcept {
+    return per_op && owner.device.GetModelName().starts_with("Maleoon") ? 512u : ~0u;
+}
+
+void Flight::CollectSegment() {
+    const size_t first_word = collected.size();
+    const u32 pending = used - static_cast<u32>(first_word / 2);
+    if (!pending) {
+        return;
+    }
+    const auto& logical = owner.device.GetLogical();
+    collected.resize(size_t{used} * 2);
+    const VkResult status = logical.GetQueryResults(
+        *pool, 0, pending, size_t{pending} * 2 * sizeof(u64), collected.data() + first_word,
+        2 * sizeof(u64), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+    if (status != VK_NOT_READY) {
+        vk::Check(status);
+    }
+    logical.ResetQueryPool(*pool, 0, pending);
+}
+
 u32 Flight::Stamp(vk::CommandBuffer cmd, bool inside_render_pass) noexcept {
     if (frame_only) {
         return NONE;
@@ -206,7 +227,8 @@ u32 Flight::StampSegment(vk::CommandBuffer cmd, bool inside_render_pass) noexcep
         cmd.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                             0, DRAIN);
     }
-    cmd.WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *pool, index);
+    const u32 slot = index - static_cast<u32>(collected.size() / 2);
+    cmd.WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *pool, slot);
     return index;
 }
 
@@ -466,10 +488,13 @@ void Profiler::Complete(Flight& flight) {
     double split_class_ns = 0.0;
     u64 split_passes = 0;
     if (flight.used > 0) {
+        const auto first_word = flight.collected.size();
+        const u32 pending = flight.used - static_cast<u32>(first_word / 2);
         results.assign(size_t{flight.used} * 2, 0);
-        const VkResult result = logical.GetQueryResults(
-            *flight.pool, 0, flight.used, results.size() * sizeof(u64), results.data(),
-            2 * sizeof(u64), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+        std::ranges::copy(flight.collected, results.begin());
+        const VkResult result = pending ? logical.GetQueryResults(
+            *flight.pool, 0, pending, size_t{pending} * 2 * sizeof(u64), results.data() + first_word,
+            2 * sizeof(u64), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT) : VK_SUCCESS;
         if (result == VK_SUCCESS || result == VK_NOT_READY) {
             bool first_segment = true;
             for (const Flight::Interval& interval : flight.intervals) {
@@ -525,7 +550,9 @@ void Profiler::Complete(Flight& flight) {
                 LogSegments(flight);
             }
         }
-        logical.ResetQueryPool(*flight.pool, 0, flight.used);
+        if (pending) {
+            logical.ResetQueryPool(*flight.pool, 0, pending);
+        }
     }
     window.dropped += flight.dropped;
     total.dropped += flight.dropped;

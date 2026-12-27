@@ -10,6 +10,9 @@
 
 #include <numeric>
 #include "core/arm/nce/interpreter_visitor.h"
+#ifdef __OHOS__
+#include "core/hle/kernel/k_process.h"
+#endif
 
 namespace Core {
 
@@ -182,6 +185,38 @@ void InterpreterVisitor::SetSp(u64 value) {
     m_sp = value;
 }
 
+bool FaultAccess::Allows(u64 start, size_t size, bool write) const {
+#ifdef __OHOS__
+    if (!process || address < start || address - start >= size || start + size <= start) {
+        return false;
+    }
+    const auto& table = std::as_const(process->GetPageTable());
+    const auto& pages = table.GetImpl().entries;
+    for (u64 cursor = start; cursor < start + size;
+         cursor = (cursor | Memory::YUZU_PAGEMASK) + 1) {
+        const auto page = cursor >> Memory::YUZU_PAGEBITS;
+        if (page >= pages.size()) {
+            return false;
+        }
+        const auto type = pages[page].Type();
+        if (type != Common::PageType::Memory && type != Common::PageType::RasterizerCachedMemory) {
+            return false;
+        }
+        Kernel::KMemoryInfo info{};
+        Kernel::Svc::PageInfo page_info{};
+        if (!table.QueryInfo(&info, &page_info, cursor).IsSuccess()) {
+            return false;
+        }
+        const auto perm = info.GetPermission();
+        if (perm != Kernel::KMemoryPermission::UserReadWrite &&
+            (write || perm != Kernel::KMemoryPermission::UserRead)) {
+            return false;
+        }
+    }
+#endif
+    return true;
+}
+
 bool InterpreterVisitor::Ordered(size_t size, bool L, bool o0, Reg Rn, Reg Rt) {
     const auto memop = L ? MemOp::Load : MemOp::Store;
     const size_t elsize = 8 << size;
@@ -189,17 +224,24 @@ bool InterpreterVisitor::Ordered(size_t size, bool L, bool o0, Reg Rn, Reg Rt) {
     const size_t dbytes = datasize / 8;
 
     u64 address = (Rn == Reg::SP) ? this->GetSp() : this->GetReg(Rn);
+    if (!m_access.Allows(address, dbytes, memop == MemOp::Store)) {
+        return false;
+    }
     switch (memop) {
     case MemOp::Store: {
         std::atomic_thread_fence(std::memory_order_seq_cst);
         u64 value = this->GetReg(Rt);
-        m_memory.WriteBlock(address, &value, dbytes);
+        if (!m_memory.WriteBlock(address, &value, dbytes)) {
+            return false;
+        }
         std::atomic_thread_fence(std::memory_order_seq_cst);
         break;
     }
     case MemOp::Load: {
         u64 value = 0;
-        m_memory.ReadBlock(address, &value, dbytes);
+        if (!m_memory.ReadBlock(address, &value, dbytes)) {
+            return false;
+        }
         this->SetReg(Rt, value);
         std::atomic_thread_fence(std::memory_order_seq_cst);
         break;
@@ -244,7 +286,9 @@ bool InterpreterVisitor::LDR_lit_gen(bool opc_0, Imm<19> imm19, Reg Rt) {
     const u64 address = this->GetPc() + offset;
 
     u64 data = 0;
-    m_memory.ReadBlock(address, &data, size);
+    if (!m_access.Allows(address, size, false) || !m_memory.ReadBlock(address, &data, size)) {
+        return false;
+    }
 
     this->SetReg(Rt, data);
     return true;
@@ -260,7 +304,9 @@ bool InterpreterVisitor::LDR_lit_fpsimd(Imm<2> opc, Imm<19> imm19, Vec Vt) {
     const u64 address = this->GetPc() + offset;
 
     u128 data{};
-    m_memory.ReadBlock(address, &data, size);
+    if (!m_access.Allows(address, size, false) || !m_memory.ReadBlock(address, &data, size)) {
+        return false;
+    }
     this->SetVec(Vt, data);
     return true;
 }
@@ -300,18 +346,25 @@ bool InterpreterVisitor::STP_LDP_gen(Imm<2> opc, bool not_postindex, bool wback,
     }
 
     const size_t dbytes = datasize / 8;
+    if (!m_access.Allows(address, dbytes * 2, memop == MemOp::Store)) {
+        return false;
+    }
     switch (memop) {
     case MemOp::Store: {
         u64 data1 = this->GetReg(Rt);
         u64 data2 = this->GetReg(Rt2);
-        m_memory.WriteBlock(address, &data1, dbytes);
-        m_memory.WriteBlock(address + dbytes, &data2, dbytes);
+        if (!m_memory.WriteBlock(address, &data1, dbytes) ||
+            !m_memory.WriteBlock(address + dbytes, &data2, dbytes)) {
+            return false;
+        }
         break;
     }
     case MemOp::Load: {
         u64 data1 = 0, data2 = 0;
-        m_memory.ReadBlock(address, &data1, dbytes);
-        m_memory.ReadBlock(address + dbytes, &data2, dbytes);
+        if (!m_memory.ReadBlock(address, &data1, dbytes) ||
+            !m_memory.ReadBlock(address + dbytes, &data2, dbytes)) {
+            return false;
+        }
         if (signed_) {
             this->SetReg(Rt, SignExtend(data1, datasize, 64));
             this->SetReg(Rt2, SignExtend(data2, datasize, 64));
@@ -368,18 +421,25 @@ bool InterpreterVisitor::STP_LDP_fpsimd(Imm<2> opc, bool not_postindex, bool wba
         address += offset;
     }
 
+    if (!m_access.Allows(address, dbytes * 2, memop == MemOp::Store)) {
+        return false;
+    }
     switch (memop) {
     case MemOp::Store: {
         u128 data1 = VectorGetElement(this->GetVec(Vt), datasize);
         u128 data2 = VectorGetElement(this->GetVec(Vt2), datasize);
-        m_memory.WriteBlock(address, &data1, dbytes);
-        m_memory.WriteBlock(address + dbytes, &data2, dbytes);
+        if (!m_memory.WriteBlock(address, &data1, dbytes) ||
+            !m_memory.WriteBlock(address + dbytes, &data2, dbytes)) {
+            return false;
+        }
         break;
     }
     case MemOp::Load: {
         u128 data1{}, data2{};
-        m_memory.ReadBlock(address, &data1, dbytes);
-        m_memory.ReadBlock(address + dbytes, &data2, dbytes);
+        if (!m_memory.ReadBlock(address, &data1, dbytes) ||
+            !m_memory.ReadBlock(address + dbytes, &data2, dbytes)) {
+            return false;
+        }
         this->SetVec(Vt, data1);
         this->SetVec(Vt2, data2);
         break;
@@ -427,15 +487,22 @@ bool InterpreterVisitor::RegisterImmediate(bool wback, bool postindex, size_t sc
     if (!postindex)
         address += offset;
 
+    if (memop == MemOp::Prefetch || !m_access.Allows(address, datasize / 8, memop == MemOp::Store)) {
+        return false;
+    }
     switch (memop) {
     case MemOp::Store: {
         u64 data = this->GetReg(Rt);
-        m_memory.WriteBlock(address, &data, datasize / 8);
+        if (!m_memory.WriteBlock(address, &data, datasize / 8)) {
+            return false;
+        }
         break;
     }
     case MemOp::Load: {
         u64 data = 0;
-        m_memory.ReadBlock(address, &data, datasize / 8);
+        if (!m_memory.ReadBlock(address, &data, datasize / 8)) {
+            return false;
+        }
         if (signed_) {
             this->SetReg(Rt, SignExtend(data, datasize, regsize));
         } else {
@@ -493,15 +560,22 @@ bool InterpreterVisitor::SIMDImmediate(bool wback, bool postindex, size_t scale,
     if (!postindex)
         address += offset;
 
+    if (!m_access.Allows(address, datasize / 8, memop == MemOp::Store)) {
+        return false;
+    }
     switch (memop) {
     case MemOp::Store: {
         u128 data = VectorGetElement(this->GetVec(Vt), datasize);
-        m_memory.WriteBlock(address, &data, datasize / 8);
+        if (!m_memory.WriteBlock(address, &data, datasize / 8)) {
+            return false;
+        }
         break;
     }
     case MemOp::Load: {
         u128 data{};
-        m_memory.ReadBlock(address, &data, datasize / 8);
+        if (!m_memory.ReadBlock(address, &data, datasize / 8)) {
+            return false;
+        }
         this->SetVec(Vt, data);
         break;
     }
@@ -638,15 +712,22 @@ bool InterpreterVisitor::RegisterOffset(size_t scale, u8 shift, Imm<2> size, Imm
     }
     address += offset;
 
+    if (memop == MemOp::Prefetch || !m_access.Allows(address, datasize / 8, memop == MemOp::Store)) {
+        return false;
+    }
     switch (memop) {
     case MemOp::Store: {
         u64 data = this->GetReg(Rt);
-        m_memory.WriteBlock(address, &data, datasize / 8);
+        if (!m_memory.WriteBlock(address, &data, datasize / 8)) {
+            return false;
+        }
         break;
     }
     case MemOp::Load: {
         u64 data = 0;
-        m_memory.ReadBlock(address, &data, datasize / 8);
+        if (!m_memory.ReadBlock(address, &data, datasize / 8)) {
+            return false;
+        }
         if (signed_) {
             this->SetReg(Rt, SignExtend(data, datasize, regsize));
         } else {
@@ -698,15 +779,22 @@ bool InterpreterVisitor::SIMDOffset(size_t scale, u8 shift, Imm<1> opc_0, Reg Rm
     }
     address += offset;
 
+    if (!m_access.Allows(address, datasize / 8, memop == MemOp::Store)) {
+        return false;
+    }
     switch (memop) {
     case MemOp::Store: {
         u128 data = VectorGetElement(this->GetVec(Vt), datasize);
-        m_memory.WriteBlock(address, &data, datasize / 8);
+        if (!m_memory.WriteBlock(address, &data, datasize / 8)) {
+            return false;
+        }
         break;
     }
     case MemOp::Load: {
         u128 data{};
-        m_memory.ReadBlock(address, &data, datasize / 8);
+        if (!m_memory.ReadBlock(address, &data, datasize / 8)) {
+            return false;
+        }
         this->SetVec(Vt, data);
         break;
     }
@@ -745,14 +833,18 @@ bool InterpreterVisitor::LDR_reg_fpsimd(Imm<2> size, Imm<1> opc_1, Reg Rm, Imm<3
     return this->SIMDOffset(scale, shift, opc_0, Rm, option, Rn, Vt);
 }
 
-std::optional<u64> MatchAndExecuteOneInstruction(Core::Memory::Memory& memory, mcontext_t* context, fpsimd_context* fpsimd_context) {
+std::optional<u64> MatchAndExecuteOneInstruction(Core::Memory::Memory& memory, mcontext_t* context,
+                                               fpsimd_context* fpsimd_context, FaultAccess access) {
     std::span<u64, 31> regs(reinterpret_cast<u64*>(context->regs), 31);
     std::span<u128, 32> vregs(reinterpret_cast<u128*>(fpsimd_context->vregs), 32);
     u64& sp = *reinterpret_cast<u64*>(&context->sp);
     const u64& pc = *reinterpret_cast<u64*>(&context->pc);
 
-    InterpreterVisitor visitor(memory, regs, vregs, sp, pc);
-    u32 instruction = memory.Read32(pc);
+    InterpreterVisitor visitor(memory, regs, vregs, sp, pc, access);
+    u32 instruction{};
+    if (!memory.ReadBlock(pc, &instruction, sizeof(instruction))) {
+        return std::nullopt;
+    }
     bool was_executed = false;
 
     auto decoder = Dynarmic::A64::Decode<VisitorBase, bool>(visitor, instruction);

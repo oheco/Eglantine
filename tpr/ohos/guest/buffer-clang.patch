@@ -1,0 +1,23 @@
+--- a/nx/source/display/buffer_producer.c
++++ b/nx/source/display/buffer_producer.c
+@@ -271,2 +271,2 @@
+-            u32 ints[input->native_handle->num_ints];
++            u32 ints[0x80];
+         } buf;
+@@ -283,6 +283,7 @@
+         buf.numFds = 0;
+         buf.numInts = input->native_handle->num_ints;
+-        memcpy(buf.ints, input->native_handle+1, sizeof(buf.ints));
++        const size_t bytes = buf.numInts * sizeof(u32);
++        memcpy(buf.ints, input->native_handle+1, bytes);
+-
++
+-        parcelWriteFlattenedObject(&parcel, &buf, sizeof(buf));
++        parcelWriteFlattenedObject(&parcel, &buf, sizeof(buf) - sizeof(buf.ints) + bytes);
+     }
+--- a/nx/include/switch/types.h
++++ b/nx/include/switch/types.h
+@@ -85,2 +85,2 @@
+ /// Flags a function as (always) inline.
+-#define NX_INLINE __attribute__((always_inline)) static inline
++#define NX_INLINE static inline

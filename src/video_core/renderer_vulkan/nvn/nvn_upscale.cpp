@@ -864,6 +864,7 @@ bool DrawContext::UpscaleWithoutDlss(const UpscaleJob& job, bool use_fsr) {
             impl.device, host->HostCmd(), 0, *input.storage->image, input_view,
             {input_width, input_height}, crop);
         host->HostFlight().keepalive.push_back(impl.upscaler_fsr->TakeRecordResources());
+        host->HostMarkPassWritten(true, false, false);
         if (job.decode_srgb &&
             UpscaleDecodeSrgb(job, result_view,
                               {0, 0, output_rect.width, output_rect.height}, extent)) {

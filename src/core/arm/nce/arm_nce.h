@@ -26,6 +26,11 @@ public:
 
     void Initialize() override;
 
+#ifdef __OHOS__
+    static bool SupportsSignals();
+    bool ResolveDataFault(Kernel::KThread& thread);
+#endif
+
     Architecture GetArchitecture() const override {
         return Architecture::AArch64;
     }
@@ -89,6 +94,15 @@ public:
 
     GuestContext m_guest_ctx{};
     Kernel::KThread* m_running_thread{};
+#ifdef __OHOS__
+    std::atomic<u64> m_fault_address{};
+    std::atomic<int> m_fault_signal{};
+    std::atomic<int> m_fault_code{};
+    u64 m_retry_thread{};
+    u64 m_retry_address{};
+    u64 m_retry_pc{};
+    u32 m_retry_count{};
+#endif
 
     std::unique_ptr<u8[]> m_stack{};
 };

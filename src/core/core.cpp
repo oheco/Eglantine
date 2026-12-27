@@ -287,7 +287,18 @@ struct System::Impl {
     void Run() {
         std::unique_lock<std::mutex> lk(suspend_guard);
 
+#ifdef __OHOS__
+        if (is_multicore) {
+            core_timing.SyncPause(false);
+        }
+#endif
         kernel.SuspendEmulation(false);
+#ifdef __OHOS__
+        if (IsShuttingDown()) {
+            core_timing.SyncPause(true);
+            return;
+        }
+#endif
         core_timing.SyncPause(false);
         is_paused.store(false, std::memory_order_relaxed);
     }
@@ -440,6 +451,7 @@ struct System::Impl {
         SystemResultStatus init_result{SetupForApplicationProcess(system, emu_window)};
         if (init_result != SystemResultStatus::Success) {
             LOG_CRITICAL(Core, "Failed to initialize system (Error {})!", int(init_result));
+            process.reset();
             ShutdownMainProcess();
             return init_result;
         }
@@ -511,8 +523,8 @@ struct System::Impl {
         Network::CancelPendingSocketOperations();
         kernel.SuspendEmulation(true);
         kernel.CloseServices();
-        kernel.ShutdownCores();
         services.reset();
+        kernel.ShutdownCores();
         service_manager.reset();
         fs_controller.Reset();
         FileSys::SetLooseAOC({});

@@ -7,6 +7,44 @@
     mov     reg, #(((val) >> 0x00) & 0xFFFF);           \
     movk    reg, #(((val) >> 0x10) & 0xFFFF), lsl #16
 
+#ifdef __OHOS__
+.section .text.EglantineNceLookup, "ax", %progbits
+.global EglantineNceLookup, EglantineNceLookupStart, EglantineNceLookupEnd, EglantineNceLookupLimit
+.hidden EglantineNceLookup, EglantineNceLookupStart, EglantineNceLookupEnd, EglantineNceLookupLimit
+.type EglantineNceLookup, %function
+EglantineNceLookup:
+    stp     x9, x10, [sp, #-32]!
+    stp     x16, x30, [sp, #16]
+EglantineNceLookupStart:
+    ldr     x16, [sp, #16]
+    mov     x30, #16
+    mrs     x9, tpidr_el0
+1:
+    ldar    x10, [x16]
+    eor     x10, x10, x9
+    cbz     x10, 2f
+    add     x16, x16, #16
+    sub     x30, x30, #1
+    cbnz    x30, 1b
+    udf     #0
+2:
+    ldr     x16, [x16, #8]
+EglantineNceLookupEnd:
+    ldr     x30, [sp, #24]
+    ldp     x9, x10, [sp], #32
+    ret
+EglantineNceLookupLimit:
+
+.macro LOAD_NCE_PARAMETERS lookup=EglantineNceActiveThread
+    stp     x0, x1, [sp, #-0x20]!
+    stp     x2, x30, [sp, #16]
+    mov     x0, x2
+    bl      \lookup
+    mov     x8, x0
+    ldp     x2, x30, [sp, #16]
+    ldp     x0, x1, [sp], #0x20
+.endm
+#endif
 
 /* static HaltReason Core::ArmNce::ReturnToRunCodeByTrampoline(void* tpidr, Core::GuestContext* ctx, u64 trampoline_addr) */
 .section    .text._ZN4Core6ArmNce27ReturnToRunCodeByTrampolineEPvPNS_12GuestContextEm, "ax", %progbits
@@ -43,7 +81,9 @@ _ZN4Core6ArmNce27ReturnToRunCodeByTrampolineEPvPNS_12GuestContextEm:
     stp     q14, q15, [x5, #(HostContextVregs+0x60)]
 
     /* Load guest tpidr_el0 from argument. */
+#ifndef __OHOS__
     msr     tpidr_el0, x0
+#endif
 
     /* Tail call the trampoline to restore guest state. */
     br      x2
@@ -68,7 +108,15 @@ _ZN4Core6ArmNce37ReturnToRunCodeByExceptionLevelChangeEiPv:
     svc     #0
 
     /* Block execution from flowing here. */
+#ifdef __OHOS__
+    .global EglantineNceResumePoint
+    .hidden EglantineNceResumePoint
+EglantineNceResumePoint:
+    mov     x0, #(NceEntryFailed)
+    ret
+#else
     brk     #1000
+#endif
 
 
 /* static void Core::ArmNce::ReturnToRunCodeByExceptionLevelChangeSignalHandler(int sig, void* info, void* raw_context) */
@@ -76,12 +124,22 @@ _ZN4Core6ArmNce37ReturnToRunCodeByExceptionLevelChangeEiPv:
 .global     _ZN4Core6ArmNce50ReturnToRunCodeByExceptionLevelChangeSignalHandlerEiPvS1_
 .type       _ZN4Core6ArmNce50ReturnToRunCodeByExceptionLevelChangeSignalHandlerEiPvS1_, %function
 _ZN4Core6ArmNce50ReturnToRunCodeByExceptionLevelChangeSignalHandlerEiPvS1_:
+#ifdef __OHOS__
+    ldr     w8, [x1, #(SignalCodeOffset)]
+    cmn     w8, #(ThreadSignalCode)
+    b.eq    3f
+    b       EglantineNceForwardSignal
+3:
+#endif
     stp     x29, x30, [sp, #-0x10]!
     mov     x29, sp
 
     /* Call the context restorer with the raw context. */
     mov     x0, x2
     bl      _ZN4Core6ArmNce19RestoreGuestContextEPv
+#ifdef __OHOS__
+    cbz     x0, 1f
+#endif
 
     /* Save the old value of tpidr_el0. */
     mrs     x8, tpidr_el0
@@ -89,12 +147,17 @@ _ZN4Core6ArmNce50ReturnToRunCodeByExceptionLevelChangeSignalHandlerEiPvS1_:
     str     x8, [x9, #(GuestContextHostContext + HostContextTpidrEl0)]
 
     /* Set our new tpidr_el0. */
+#ifndef __OHOS__
     msr     tpidr_el0, x0
+#endif
 
     /* Unlock the context. */
     bl      _ZN4Core6ArmNce22UnlockThreadParametersEPv
 
     /* Returning from here will enter the guest. */
+#ifdef __OHOS__
+1:
+#endif
     ldp     x29, x30, [sp], #0x10
     ret
 
@@ -104,8 +167,18 @@ _ZN4Core6ArmNce50ReturnToRunCodeByExceptionLevelChangeSignalHandlerEiPvS1_:
 .global     _ZN4Core6ArmNce29BreakFromRunCodeSignalHandlerEiPvS1_
 .type       _ZN4Core6ArmNce29BreakFromRunCodeSignalHandlerEiPvS1_, %function
 _ZN4Core6ArmNce29BreakFromRunCodeSignalHandlerEiPvS1_:
+#ifdef __OHOS__
+    ldr     w8, [x1, #(SignalCodeOffset)]
+    cmn     w8, #(ThreadSignalCode)
+    b.ne    1f
+#endif
     /* Check to see if we have the correct TLS magic. */
+#ifdef __OHOS__
+    LOAD_NCE_PARAMETERS EglantineNceInterruptedThread
+    cbz     x8, 1f
+#else
     mrs     x8, tpidr_el0
+#endif
     ldr     w9, [x8, #(TpidrEl0TlsMagic)]
 
     LOAD_IMMEDIATE_32(w10, TlsMagic)
@@ -114,10 +187,16 @@ _ZN4Core6ArmNce29BreakFromRunCodeSignalHandlerEiPvS1_:
     b.ne    1f
 
     /* Correct TLS magic, so this is a guest interrupt. */
+#ifdef __OHOS__
+    ldr     w9, [x8, #(TpidrEl0Lock)]
+    cbnz    w9, 1f
+#endif
     /* Restore host tpidr_el0. */
     ldr     x0, [x8, #(TpidrEl0NativeContext)]
+#ifndef __OHOS__
     ldr     x3, [x0, #(GuestContextHostContext + HostContextTpidrEl0)]
     msr     tpidr_el0, x3
+#endif
 
     /* Tail call the restorer. */
     mov     x1, x2
@@ -136,7 +215,12 @@ _ZN4Core6ArmNce29BreakFromRunCodeSignalHandlerEiPvS1_:
 .type       _ZN4Core6ArmNce32GuestAlignmentFaultSignalHandlerEiPvS1_, %function
 _ZN4Core6ArmNce32GuestAlignmentFaultSignalHandlerEiPvS1_:
     /* Check to see if we have the correct TLS magic. */
+#ifdef __OHOS__
+    LOAD_NCE_PARAMETERS
+    cbz     x8, _ZN4Core6ArmNce24HandleHostAlignmentFaultEiPvS1_
+#else
     mrs     x8, tpidr_el0
+#endif
     ldr     w9, [x8, #(TpidrEl0TlsMagic)]
 
     LOAD_IMMEDIATE_32(w10, TlsMagic)
@@ -159,8 +243,10 @@ _ZN4Core6ArmNce32GuestAlignmentFaultSignalHandlerEiPvS1_:
 
     /* Restore host tpidr_el0. */
     ldr     x0, [x8, #(TpidrEl0NativeContext)]
+#ifndef __OHOS__
     ldr     x3, [x0, #(GuestContextHostContext + HostContextTpidrEl0)]
     msr     tpidr_el0, x3
+#endif
 
     /* Call the handler. */
     bl       _ZN4Core6ArmNce25HandleGuestAlignmentFaultEPNS_12GuestContextEPvS3_
@@ -169,7 +255,9 @@ _ZN4Core6ArmNce32GuestAlignmentFaultSignalHandlerEiPvS1_:
     cbz     x0, 2f
 
     /* Otherwise, restore guest tpidr_el0. */
+#ifndef __OHOS__
     msr     tpidr_el0, x19
+#endif
 
 2:
     ldr     x19, [sp, #0x10]
@@ -182,7 +270,12 @@ _ZN4Core6ArmNce32GuestAlignmentFaultSignalHandlerEiPvS1_:
 .type       _ZN4Core6ArmNce29GuestAccessFaultSignalHandlerEiPvS1_, %function
 _ZN4Core6ArmNce29GuestAccessFaultSignalHandlerEiPvS1_:
     /* Check to see if we have the correct TLS magic. */
+#ifdef __OHOS__
+    LOAD_NCE_PARAMETERS
+    cbz     x8, _ZN4Core6ArmNce21HandleHostAccessFaultEiPvS1_
+#else
     mrs     x8, tpidr_el0
+#endif
     ldr     w9, [x8, #(TpidrEl0TlsMagic)]
 
     LOAD_IMMEDIATE_32(w10, TlsMagic)
@@ -205,8 +298,10 @@ _ZN4Core6ArmNce29GuestAccessFaultSignalHandlerEiPvS1_:
 
     /* Restore host tpidr_el0. */
     ldr     x0, [x8, #(TpidrEl0NativeContext)]
+#ifndef __OHOS__
     ldr     x3, [x0, #(GuestContextHostContext + HostContextTpidrEl0)]
     msr     tpidr_el0, x3
+#endif
 
     /* Call the handler. */
     bl       _ZN4Core6ArmNce22HandleGuestAccessFaultEPNS_12GuestContextEPvS3_
@@ -215,7 +310,9 @@ _ZN4Core6ArmNce29GuestAccessFaultSignalHandlerEiPvS1_:
     cbz     x0, 2f
 
     /* Otherwise, restore guest tpidr_el0. */
+#ifndef __OHOS__
     msr     tpidr_el0, x19
+#endif
 
 2:
     ldr     x19, [sp, #0x10]
@@ -229,7 +326,12 @@ _ZN4Core6ArmNce29GuestAccessFaultSignalHandlerEiPvS1_:
 .type       _ZN4Core6ArmNce36GuestIllegalInstructionSignalHandlerEiPvS1_, %function
 _ZN4Core6ArmNce36GuestIllegalInstructionSignalHandlerEiPvS1_:
     /* Check to see if we have the correct TLS magic. */
+#ifdef __OHOS__
+    LOAD_NCE_PARAMETERS
+    cbz     x8, _ZN4Core6ArmNce28HandleHostIllegalInstructionEiPvS1_
+#else
     mrs     x8, tpidr_el0
+#endif
     ldr     w9, [x8, #(TpidrEl0TlsMagic)]
 
     LOAD_IMMEDIATE_32(w10, TlsMagic)
@@ -252,8 +354,10 @@ _ZN4Core6ArmNce36GuestIllegalInstructionSignalHandlerEiPvS1_:
 
     /* Restore host tpidr_el0. */
     ldr     x0, [x8, #(TpidrEl0NativeContext)]
+#ifndef __OHOS__
     ldr     x3, [x0, #(GuestContextHostContext + HostContextTpidrEl0)]
     msr     tpidr_el0, x3
+#endif
 
     /* Call the handler. */
     bl       _ZN4Core6ArmNce29HandleGuestIllegalInstructionEPNS_12GuestContextEPvS3_
@@ -262,7 +366,9 @@ _ZN4Core6ArmNce36GuestIllegalInstructionSignalHandlerEiPvS1_:
     cbz     x0, 2f
 
     /* Otherwise, restore guest tpidr_el0. */
+#ifndef __OHOS__
     msr     tpidr_el0, x19
+#endif
 
 2:
     ldr     x19, [sp, #0x10]

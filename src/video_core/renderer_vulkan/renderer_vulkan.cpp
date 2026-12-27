@@ -28,6 +28,10 @@
 #include "core/hle/nvn/hle_running.h"
 #include "video_core/capture.h"
 #include "video_core/gpu.h"
+#ifdef __OHOS__
+#include "video_core/gpu_split.h"
+#include "video_core/nx2_timeline.h"
+#endif
 #include "video_core/present.h"
 #include "video_core/renderer_vulkan/present/util.h"
 #ifdef HAS_RESHADE
@@ -234,6 +238,10 @@ try
             } catch (const std::exception& exception) {
                 nvn_context.reset();
                 Settings::UpdateRescalingInfo();
+#ifdef __OHOS__
+                Settings::TranslateNx2ResolutionInfo(Settings::values.nx2_render_target.GetValue(),
+                                                     false, Settings::values.resolution_info);
+#endif
                 LOG_ERROR(Render_Vulkan,
                           "[nvn] graphics path: emulated GPU (the Vulkan replay context failed: {})",
                           exception.what());
@@ -260,7 +268,19 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
         render_window.OnFrameDisplayed();
     };
 
+#ifdef __OHOS__
+    const bool timing = !present_manager.UsesPresentThread() && VideoCommon::Nx2Timeline::Enabled();
+    const auto now = [timing] { return timing ? VideoCommon::Nx2Timeline::Now() : u64{}; };
+    const u64 capture_start = now();
+    if (applet_capture_enabled.load(std::memory_order_acquire)) {
+        RenderAppletCaptureLayer(framebuffers);
+    }
+#else
     RenderAppletCaptureLayer(framebuffers);
+#endif
+#ifdef __OHOS__
+    const u64 capture_end = now();
+#endif
     RenderScreenshot(framebuffers);
 
     if (!render_window.IsShown()) {
@@ -268,7 +288,13 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
         return;
     }
 
+#ifdef __OHOS__
+    const u64 wait_start = now();
+#endif
     Frame* frame = present_manager.GetRenderFrame();
+#ifdef __OHOS__
+    const u64 draw_start = now();
+#endif
     frame->is_generated = false;
     frame->generation_index = 0;
     frame->generation_count = 0;
@@ -303,6 +329,12 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
 
     scheduler.Flush(*frame->render_ready);
 
+#ifdef __OHOS__
+    if (timing) {
+        present_manager.NoteCompositeTime(capture_end - capture_start, draw_start - wait_start,
+                                          now() - draw_start);
+    }
+#endif
     present_manager.Present(frame);
 #ifdef HAS_LSFG
     scheduler.DispatchWork();
@@ -337,8 +369,16 @@ vk::Buffer RendererVulkan::RenderToBuffer(std::span<const Tegra::FramebufferConf
                                           VkDeviceSize buffer_size) {
     auto frame = [&]() {
         Frame f{};
+#ifdef __OHOS__
+        f.width = layout.width;
+        f.height = layout.height;
+        f.format = format;
+        f.image = CreateWrappedImage(memory_allocator, VkExtent2D{layout.width, layout.height},
+                                     format, VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+#else
         f.image =
             CreateWrappedImage(memory_allocator, VkExtent2D{layout.width, layout.height}, format);
+#endif
         f.image_view = CreateWrappedImageView(device, f.image, format);
         f.framebuffer = blit_capture.CreateFramebuffer(device, layout, *f.image_view, format);
         return f;
@@ -389,6 +429,9 @@ std::vector<u8> RendererVulkan::GetAppletCaptureBuffer() {
 
     std::vector<u8> out(VideoCore::Capture::TiledSize);
 
+#ifdef __OHOS__
+    const Frame& applet_frame = applet_frames[capture_slots.Current()];
+#endif
     if (!applet_frame.image) {
         return out;
     }
@@ -418,16 +461,28 @@ void RendererVulkan::RenderAppletCaptureLayer(
     if (capture_layers.empty())
         return;
 
+#ifdef __OHOS__
+    Frame& applet_frame = applet_frames[capture_slots.Next(VideoCommon::GpuSplit::OnBackThread())];
+    const size_t slot_count = capture_slots.Count();
+    if (!applet_frame.image) {
+        applet_frame.width = CaptureImageSize.width;
+        applet_frame.height = CaptureImageSize.height;
+        applet_frame.format = CaptureFormat;
+        applet_frame.image = CreateWrappedImage(memory_allocator, CaptureImageSize, CaptureFormat,
+                                                VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+#else
+    constexpr size_t slot_count = 1;
     if (!applet_frame.image) {
         applet_frame.image = CreateWrappedImage(memory_allocator, CaptureImageSize, CaptureFormat);
+#endif
         applet_frame.image_view = CreateWrappedImageView(device, applet_frame.image, CaptureFormat);
         applet_frame.framebuffer = blit_applet.CreateFramebuffer(device,
             VideoCore::Capture::Layout, *applet_frame.image_view, CaptureFormat);
     }
 
     scheduler.RequestOutsideRenderPassOperationContext();
-    blit_applet.DrawToFrame(device, rasterizer, &applet_frame, capture_layers, VideoCore::Capture::Layout, 1,
-                            CaptureFormat);
+    blit_applet.DrawToFrame(device, rasterizer, &applet_frame, capture_layers,
+                            VideoCore::Capture::Layout, slot_count, CaptureFormat);
 }
 
 }

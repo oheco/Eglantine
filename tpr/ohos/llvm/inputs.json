@@ -1,0 +1,37 @@
+{
+  "llvm": {
+    "archive": "llvm-project-20.1.8.src.tar.xz",
+    "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-20.1.8/llvm-project-20.1.8.src.tar.xz",
+    "sha256": "6898f963c8e938981e6c4a302e83ec5beb4630147c7311183cf61069af16333d",
+    "license": "Apache-2.0 WITH LLVM-exception",
+    "notice": "libcxx/LICENSE.TXT",
+    "notice_sha256": "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b",
+    "patched_source_sha256": "965d0370aaf7b05f39ac970c8cf66f090eaa93cc026920261898211756762c0e",
+    "patch": "host-triple.patch",
+    "abi_patch": "sdk-abi.patch"
+  },
+  "native_tools": {
+    "source": "Local native LLVM 20.1.8 build (blender-ohos-toolchain/install-llvm20), host tools only",
+    "license": "Apache-2.0 WITH LLVM-exception",
+    "reference_sha256": {
+      "bin/clang-20": "0afe035589f4f940d781a2efe8ce48452fa89a266eb44447b19ef8e7ac0dc2c7",
+      "bin/lld": "42ac72cbd22c52bc4931c5c86bbeb50ac3d7d33677da1dddd3680276c716b5bb"
+    }
+  },
+  "sdk": {
+    "version": "26.0.0.201",
+    "url": "https://s3.oheco.org/command-line-tools/26.0.0.201/commandline-tools-harmonyos-26.0.0.201.tar.gz",
+    "sha256": "60929c00ae486cc038ea48145497ad34dbd4ac6a25c3f2fa895ce74afb4607f5",
+    "license": "Multiple; see SDK native/NOTICE.txt, including the LLVM runtime licenses",
+    "files": {
+      "include/libcxx-ohos/include/c++/v1/__config_site": "9c36886ad0a669b1341429adedcb2ae14b9f6916b1e0a5c128d66de50b0a31ee",
+      "include/libcxx-ohos/include/c++/v1/cxxabi.h": "48acace9b9b577d40c761deb06dc8cc84ccc304ef22e49919f532f57a1411e5b",
+      "include/libcxx-ohos/include/c++/v1/__cxxabi_config.h": "b6a6ea23e4ecf097ef30001bbc248abd12973dfbb66db49c962f4977da944f09",
+      "lib/aarch64-linux-ohos/libc++abi.a": "126ba878a40f71b49900c357a899c252734f71dc04f644301d2f3723e4aff89b",
+      "lib/aarch64-linux-ohos/libunwind.a": "79c9c7c98ad63f973407426d54c41604a4311d4948b82affaf643b767f4a20aa",
+      "lib/clang/15.0.4/lib/aarch64-linux-ohos/clang_rt.crtbegin.o": "ef4252cb643865f41df10c7bc14d95d7548d5e29a8263d63c069728c28ab156e",
+      "lib/clang/15.0.4/lib/aarch64-linux-ohos/clang_rt.crtend.o": "2b6657aa5ee388ed148462f5f80cdc7768df6f4fad8e817ae6de2385a87dfe51",
+      "lib/clang/15.0.4/lib/aarch64-linux-ohos/libclang_rt.builtins.a": "8540e8caac11e58b4def60664dbe17999a86e90180d97e12f542714f5467e0d2"
+    }
+  }
+}

@@ -1,0 +1,956 @@
+---
+sidebar_label: HarmonyOS ARM64
+---
+
+# Native HarmonyOS ARM64
+
+This port starts from Eglantine v1.1.0, commit
+`3016237a5f61b08f64a4c0b276f001e8d72076c0`. It builds a native ARM64 2in1
+development app, an offscreen command-line runner and standalone probes.
+The app uses the upstream core and an ArkUI front end. Compatibility varies
+with the program and graphics driver. The first public HarmonyOS port is
+`1.1.0-ohos.1` (application `1.1.0`, version code 9), a developer preview.
+
+## Install
+
+On an ARM64 HarmonyOS computer, use the [oheco catalog](https://oheco.org/):
+
+```sh
+oo update
+oo install eglantine@1.1.0-ohos.1 -y
+eglantine --version
+eglantine --self-test
+oo export eglantine@1.1.0-ohos.1 app --output ./EglantineApp
+```
+
+Installation provides the offscreen CLI and its Python dependency. The last
+command separately exports an editable application project; use a new
+directory. Open it in DevEco with your own development profile. With oo
+0.13.0 or later, `--install` on the export command also requests a build,
+developer signing and device installation. Read **Device acceptance** first.
+No device-bound HAP, credentials, commercial games, firmware or keys are
+included. Only run trusted programs, especially with `--cpu nce`.
+
+## Corresponding source
+
+The [source tag](https://github.com/oheco/Eglantine/tree/v1.1.0-ohos.1)
+and [source archive](https://github.com/oheco/Eglantine/archive/refs/tags/v1.1.0-ohos.1.tar.gz)
+provide the modified Eglantine source under GPL-3.0-or-later, the included
+dependency sources and patches, Star Tide sources, and scripts to build
+and install both artifacts. The HarmonyOS port was modified on 2026-12-27.
+For source and notices for individual components see `tpr/ohos`, `LICENSES`,
+`vtx-hle/NOTICE` and `licenses/NOTICE` in the packages. The application puts
+these notices under `entry/src/main/resources/rawfile`.
+
+The linked FFmpeg libraries use the LGPL-2.1-or-later configuration at
+`c7b5f1537d`. The source tarball is in `tpr/ohos/core`. The HarmonyOS
+`prepare_ffmpeg` function in `tools/ohos/ffmpeg/build.py` adds the target
+OS, checks dav1d by linking it directly and runs the target probe through
+the signing wrapper. The scripts do not enable GPL-only or nonfree codecs.
+To relink with a modified copy, edit the extracted source after the
+`prepare_ffmpeg` call in that script, or apply a local patch there, then
+repeat the FFmpeg and core build steps with a fresh build directory. Rebuild
+the offscreen executable and shared core, then run `stage.py` or `hap.py`
+as below with the rebuilt files. These are static links, not replaceable
+runtime FFmpeg shared libraries. The application can be rebuilt and signed
+with the recipient's own profile. Modification and reverse engineering for
+debugging such modifications are permitted under the applicable licenses.
+
+The [LLVM 20.1.8 source](https://github.com/llvm/llvm-project/releases/download/llvmorg-20.1.8/llvm-project-20.1.8.src.tar.xz)
+for the C++ runtime has SHA-256
+`6898f963c8e938981e6c4a302e83ec5beb4630147c7311183cf61069af16333d`.
+The matching `host-triple.patch`, `sdk-abi.patch` and SDK input hashes are
+under `tpr/ohos/llvm`. The SDK and host toolchain must be supplied separately.
+
+## Requirements
+
+Run on an ARM64 HarmonyOS host. The initial test environment uses the native
+26.0.0.201 command line tools, Clang 15, CMake 3.28, Ninja, `patch` and Python
+3.14 with zstd support. Put `clang`, `clang++`, `llvm-ar`, `llvm-ranlib`,
+`llvm-objcopy` and `binary-sign-tool` on `PATH`. Use an application-private
+`XDG_CACHE_HOME` and `TMPDIR` with normal permissions, not the shared home
+mount. The script does not use a Linux sysroot or a cross-compiled binary.
+
+## Build and run
+
+From the repository root:
+
+```sh
+python3 -I tools/ohos/build.py --probes-only
+python3 -I tools/ohos/build.py -j 4
+```
+
+Pass `--name eglantine-clean-1` with an unused name to repeat from scratch.
+The default work directory is `$XDG_CACHE_HOME/eglantine-1.1.0-ohos`.
+Complete source archives under `tpr/ohos` are checked against SHA-256 in
+`sources.json` and the upstream SHA-512 entries in `cpmfile.json`. Licenses
+remain inside the archives. The Oaknut patch applies to the private extracted
+copy. No downloads are made by this target.
+
+The script signs newly linked executables after removing the inherited CRT
+signature section. It verifies the signature metadata, prints the SHA-256 of
+each signed binary in `bin` and executes it with a timeout. It never edits
+the SDK. Command-line signing does not sign a HAP.
+
+## Interpret results
+
+- `ohos_cpu` checks page size, shared aliases, code-cache rewriting, TLS,
+  alternate signal stack selection and AArch64 context records. This is not
+  a test of the complete native code execution backend.
+- `ohos_gpu` checks the Vulkan requirements and copies two cleared RGBA8
+  layers back to host memory for a pixel comparison. `--require-all` returns
+  2 if the workload succeeds but the device does not meet the upstream
+  requirements. Do not equate a successful copy with shader compatibility.
+- `ohos_core_tests` uses Catch2 with the upstream Dynarmic, host memory and
+  selected NVN tests. Inspect skipped cases separately. The optional NVN
+  name comparison needs an external reference not included in this repository.
+  The NX reader checks the platform and three damaged catalogs using synthetic
+  upstream fixtures. The SDK Clang 15 ACLE header hides the CRC intrinsics
+  on a generic ARMv8 target, so that configuration uses the reader's portable
+  CRC implementation. The full Clang 20 build retains runtime detection.
+  `clock.nro` is an original three-page guest. Its A64 instructions read
+  `CNTFRQ_EL0`, store the value, fill two columns of tiled pixels in 16 KiB
+  of BSS, reload the counter value and issue the exit SVC. The test
+  sets the guest clock explicitly (19.2 or 31.25 MHz) and checks each
+  written word; it does not boot an OS.
+- `ohos_presenter` uses Eglantine's loader, instance and Vulkan dispatch.
+  `--surface` runs a fixed A64 program through Dynarmic to compute the
+  grayscale row, checks the twelve results before recording the draw, and
+  reads the returned OHOS consumer buffer dimensions. `--pixels` requests
+  CPU-readable buffers and independently compares all 57,600 pixels including
+  the color bands, grayscale values, gaps and border. This checks an actual
+  consumer buffer, not a screen capture of an installed app.
+
+## Input and audio
+
+After the default native build, run:
+
+```sh
+python3 -I tools/ohos/input/check.py
+python3 -I tools/ohos/audio/build.py
+```
+
+The keyboard check connects the native bridge to `InputCommon::Keyboard`.
+Each connected window has a separate input engine. `readButton` reads the
+engine's port 0 and returns `-1` for an unmapped key or an absent module.
+The ArkUI host handles keys only while the page is visible and the window
+and surface have focus. Losing focus clears the pressed keys. The N-API
+tests cover 44 key mappings, repeat events and focus changes. They cannot
+establish that a real window dispatches those events.
+
+The keyboard editor under **设置** applies to the first controller in the
+game library. Choose a binding and press the new key. Escape cancels the
+edit. Reusing an assigned key exchanges the two bindings. The choices
+are saved locally. Resetting the bindings leaves the graphics settings alone.
+
+| Controller | Keyboard defaults |
+| --- | --- |
+| Left stick (up, left, down, right), click | W, A, S, D; Z |
+| Right stick (up, left, down, right), click | I, J, K, L; N |
+| L, ZL; R, ZR | Q, E; U, O |
+| Plus, Minus | `=`, `-` |
+| A, B, X, Y | H, G, T, F |
+| D-pad, half stick speed | Arrows, Space |
+
+Escape remains the pause key. The diagnostic probes use the default
+layout. The core checks all sixteen controller buttons and releasing one
+key while keeping the other down.
+
+The audio probe submits silent 48 kHz stereo S16LE samples through the
+same OHAudio renderer as the audio sink. It checks callbacks, stop, restart
+and teardown. No microphone is requested. `ohaudio` is the output backend
+for automatic selection on HarmonyOS. Input and unavailable output streams
+use the silent device. To compile the sink, renderer and registration objects
+as well, build the C++20 library below and pass `--fmt-include` followed by
+the `fmt-12.1.0/include` directory under the default build's `OHOS_DEPS`.
+The native configuration leaves the SDL3 desktop input drivers off. The
+keyboard, touchscreen and virtual gamepad engines do not depend on SDL.
+Physical controller support has not been validated. The optional SDL backend
+requires `EGLANTINE_USE_SDL3=ON` and a compatible build of SDL3.
+
+## Native application host
+
+With `hvigorw`, `node` and the API 26 SDK available from the `command-line-tools`
+package, build the debug host and check its actual native libraries:
+
+```sh
+python3 -I tools/ohos/hap.py --check-native \
+  --presenter "$XDG_CACHE_HOME/eglantine-1.1.0-ohos/bin/libeglantine_presenter.so"
+python3 -I tools/ohos/hap.py --check-native
+```
+
+The first invocation builds a connected HAP. The second checks the missing
+library error. Each build uses an isolated project. The optional native check
+extracts and self-signs temporary copies of the packaged ELF libraries, then
+loads the N-API bridge in Node and submits two frames. The extracted set
+includes the HAP's C++ runtime. A core build also bundles the project license,
+`vtx-hle/NOTICE` and third-party notices under `resources/rawfile` and checks
+their SHA-256 digests against the source files. It does not open an
+ArkUI window. The development bundle is `org.oheco.eglantine`.
+The HAP builder removes the terminal signature from its staging copy of the
+presenter. It compares the final ELF code and read-only data to the input,
+and checks that the terminal signature section is absent.
+
+For a disposable signature check pass the absolute path printed after
+`Unsigned HAP:` for the connected build:
+
+```sh
+python3 -I tools/ohos/tests/sign_hap.py "$HAP"
+```
+
+This signs and verifies a temporary copy, compares the profile and checks
+that a modified package is rejected. Test certificates and the synthetic
+device profile are destroyed. A trusted device profile, an installation and
+visible XComponent tests are separate requirements.
+
+## Full build inputs
+
+`python3 -I tools/ohos/core/prepare.py` verifies the pinned archives from
+`tpr/ohos` and `tpr/ohos/core`, applies only the patches listed in their
+manifests and prints a CMake initial cache file. This is an input preparation
+step, not an emulator build. It requires Git and no network. Do not mix the
+SDK's Vulkan headers and the upstream utility library: this target keeps both
+Khronos source packages at 1.4.345 while using the installed system driver.
+
+The SDK compiler suffices for the probes. The full build also needs a native
+Clang 20.1.8 host installation and its matching LLVM source archive. See
+`tpr/ohos/llvm/inputs.json` for the expected inputs. Set `LLVM_HOST` to the
+installation root and `LLVM_SOURCE` to the archive. `OHOS_PERL` and
+`OHOS_MAKE` below are absolute executable paths for native Perl 5.44.0
+and GNU Make 4.4.1. Build these on the host or provide trusted native tools
+before starting the offline build.
+
+```sh
+python3 -I tools/ohos/stdlib/build.py --host "$LLVM_HOST" --archive "$LLVM_SOURCE" -j2
+python3 -I tools/ohos/cmake_host/build.py -j2
+python3 -I tools/ohos/core/ssl_build.py --perl "$OHOS_PERL" --make "$OHOS_MAKE" -j2
+python3 -I tools/ohos/ffmpeg/build.py --make "$OHOS_MAKE" -j2
+python3 -I tools/ohos/ffmpeg/build.py --verify-only
+python3 -I tools/ohos/shaders/build.py -j2
+python3 -I tools/ohos/build.py --probes-only --shaders -j2
+python3 -I tools/ohos/paths/check.py
+```
+
+The standard library recipe uses SDK ABI namespace `__n1` and tests both a
+signed executable and a dynamically loaded library including SDK-built code.
+The FFmpeg check decodes synthetic H.264, VP8, VP9 and AV1 frames, then runs
+the scale and yadif filters. It tests a native executable and dynamic loading.
+The ARM64 build uses NEON directly for Opus. The linked FFmpeg and dav1d
+archives keep their internal symbols private to each consuming library.
+The shader recipe builds pinned glslang and runs the upstream `host_shaders`
+target. The generated SPIR-V 1.3 word streams are checked for a header, an
+entry point and instruction lengths. `--shaders` additionally runs the NVN
+quad conversion, counter and write-back merge shaders on the system GPU.
+This does not test every pipeline or the translation of guest shaders.
+
+## Core verification target
+
+Run the preflight first. It reports missing native tools and static libraries.
+The next step configures the repository's main build with `-O1 -DNDEBUG`
+and target-specific precompiled headers. Pass `--no-pch` to investigate
+include ordering without them. These commands are separate from the
+standalone component checks and from HAP packaging.
+
+```sh
+python3 -I tools/ohos/core/configure.py --check
+python3 -I tools/ohos/core/configure.py --build -j2
+python3 -I tools/ohos/core/verify.py --ampere
+python3 -I tools/ohos/core/verify.py --vulkan --tests --require-gpu
+```
+
+`--build` builds `ohos_metadata_test`, `ohos_boot_test`, `eglantine_core`
+and `tests` in order. It reads the terminal signatures and dynamic dependency
+records and prints hashes of the signed artifacts. Omit `--build` to only
+configure, or re-run the command to resume the same Ninja build.
+For a clean core build with the same verified inputs, supply an unused
+`--build-name build-clean-1` to both `configure.py` and `verify.py`.
+This leaves the default `build` directory untouched. `run.py`,
+`check_homebrew.py` and `stage.py` accept the same build selection.
+Time-zone header generation on HarmonyOS formats whole hexadecimal rows;
+the 22 resulting headers matched the upstream generator byte for byte.
+
+To build the optional native backend in an independent directory, use:
+
+```sh
+python3 -I tools/ohos/core/configure.py --nce --build-name build-native-8 --build -j4
+python3 -I tools/ohos/core/verify.py --build-name build-native-8 --cpu fastmem --cpu nce --vulkan
+python3 -I tools/ohos/cpu/validate.py --build-name build-native-8
+```
+
+Keep `--nce` when reconfiguring that directory. A normal build still uses
+Dynarmic. With `--cpu nce`, the verifier runs the mapping and signal probes,
+including actual entry into a small assembly task and interruption from a
+second thread. It rejects a fallback for either requested CPU path. The CPU
+validator builds fresh test images with guest TLS writes, a cross-page
+load and store, a counter check across a sleep, an indirect service return
+and a bounded memory loop. It also checks that an invalid native access
+terminates the guest and does not report a successful exit. Pass `--cpu
+pages` or `--cpu fastmem` to the validator to check just one JIT path.
+
+The boot target loads an original clock test with `Core::System` in a fresh
+profile using the null renderer and null sound output. The verifier requires
+an exit callback and the expected counter value in guest memory. It runs the
+same instructions as a plain NRO (19.2 MHz) and in a synthetic ExeFS with
+Switch 2 metadata (31.25 MHz, 12 GiB guest layout and a separate 2 GiB
+graphics server allowance). Neither run forces the
+clock. `--vulkan` repeats both tests using an offscreen OHOS consumer
+surface and a real native window. The guest produces the pixel data. The
+test host maps it through the device memory manager, requests composition
+of a 32 by 18 layer via Eglantine's GPU and waits for the window buffer.
+The verifier requires all 57,600 output pixels to match at 320 by 180.
+This exercises the stock compositor but not a guest's display service calls.
+The missing-surface
+case requires an `ErrorVideoCore` status, a cleared application process and
+a normal return after cleanup.
+`--ampere` selects the standalone upstream lowering cases. `--tests` also
+runs the full suite. `--require-gpu` makes missing headless devices fail the
+NVN fixture and prints the device report before deleting its temporary profile.
+Hardware-specific cases may still skip unsupported features.
+For focused reruns pass a Catch2 selection to `--filter`, such as
+`--filter '[upscale]' --require-gpu`. The verifier reports failed and skipped
+cases by name, along with counts from Catch2's XML reporter, and propagates
+the test process failure. Add `--seed 770098541` to a test run to replay
+the seed that exposed a test-order dependency in shader cache isolation.
+Both the capture album and file-copy tests must preserve the test process's
+temporary shader directory when restoring application paths.
+
+An application host can pass distinct, existing
+`filesDir` and `cacheDir` roots to `Common::FS::SetAppDirectories` before
+initializing services. Configuration and NAND files live under the first,
+shader caches under the second. CLI runs retain XDG discovery.
+
+To include the optional core module, build both native targets before packaging:
+
+```sh
+python3 -I tools/ohos/hap.py --check-native --with-game --export-project \
+  --presenter "$XDG_CACHE_HOME/eglantine-1.1.0-ohos/bin/libeglantine_presenter.so" \
+  --core "$XDG_CACHE_HOME/eglantine-1.1.0-core/build/bin/libeglantine_core.so"
+```
+
+Only this variant exposes the NX2 clock action and homebrew picker. It requests a Vulkan window
+and OHAudio and runs the fixed guest in an application-private temporary
+directory. It submits the guest's red and green test frame through the
+core. The six-color bars are a separate presenter test. The host sends
+960 silent stereo frames through the active core
+output sink and checks both OHAudio callback frames and the consumed sample
+count. It checks cancellation, two consecutive runs, the guest's 31.25 MHz
+result and temporary directory cleanup. `--check-native` for the core variant
+uses the `ohos_metadata_test` next to the selected core to generate an original
+NRO and an ExeFS for the file-descriptor tests. It closes the caller's handles
+right after submission and rejects simultaneous loads and writable input.
+It stops a program immediately after input validation, then repeats the
+test after a second guest has called `OutputDebugString` with a known
+marker. Each stop must clean up and allow another launch in the same process.
+The host joins its service threads before closing the kernel CPU cores.
+
+### Game library
+
+With `--with-game`, the offline build compiles [Star Tide](./HarmonyOS-guest)
+and embeds its NRO and the libnx license. Start **星潮** from the library,
+press H to play, steer with Left and Right and use `=` to quit. The game
+uses the guest's own VI frames, with no host-generated picture. The packaged
+image and a separately imported copy both run in the native regression.
+The cover is a separate illustration, reproducible with
+`python3 -I tools/ohos/artwork.py` in a checkout without the output PNG.
+
+Use **导入游戏** for a trusted local input. Select a single Eglantine `.nup`,
+one `.nro` (including ASET metadata and RomFS), or an ExeFS selection with
+`main` and `main.npdm`. The latter can include `rtld`, `subsdk0` through
+`subsdk9`, `sdk`, one `.romfs`, `control.nacp` and one supported icon. LZ4
+module compression is accepted. An import permits up to 32 files and 8 GiB
+total. Keep enough free space for the private copy and runtime caches.
+The NUP path checks the catalog and selected AArch64 application before
+copying. The upstream loader selects the launch program, update and RomFS.
+The library does not install firmware or keys or import encrypted packages.
+
+The document picker supplies read-only handles. An import copies the files
+into `filesDir/eglantine-library`, records their content ID and publishes
+the entry by renaming its staging directory. A game's user data, NAND and
+SD storage live in `filesDir/profiles/<id>/eglantine`, with separate caches
+in `cacheDir/profiles/<id>/eglantine`. Removing a game leaves the original
+input and profile intact. Importing the same bytes with the same normalized
+module names restores the association. Different builds can have different
+IDs. These are persistent guest files, not instant save states. On first
+use, older entries require a full content check. Later launches can reuse
+the import digest when the private directories, read-only files, names,
+device and inode numbers, sizes and high-resolution timestamps match the
+stored snapshot. The application still checks the program structure. A
+changed or ineligible snapshot requires full verification. Stopping during
+the content check cancels it. Import and verification are separate costs.
+
+**设置** persists volume, console mode, scaling filter and performance
+options for subsequent sessions. **多核 CPU** enables per-core execution;
+switch it off for single-threaded CPU emulation. **执行模式** selects the
+CPU and memory path. **兼容** uses the ARM64 JIT with software page tables.
+**快速映射** uses the same JIT with a bounded window and a fallback for
+accesses outside it. The host tries 256, 128, 64 and 32 GiB of virtual
+address space in that order. This does not allocate that much RAM. Look
+for `window_gib` in the launch log. **原生 NCE** requires at least a 64 GiB
+reservation, multicore, the NCE
+build and a supported 64-bit application. This is a trust decision: native
+code runs in the application process, not in an additional security sandbox.
+The host asks before starting an imported program in this mode. If native
+execution is unavailable during preflight, the host uses Dynarmic. The wide
+player toolbar reports the active path, not merely the selected setting.
+After a native execution error, return to **兼容** and start a fresh session.
+Only the combination of native execution and experimental parallel NX2
+graphics uses proactive writeback for eligible linear images. Other modes
+retain the original flushing policy. If the toolbar reports **JIT** or
+**JIT + Fastmem** after selecting native execution, the host could not
+activate the native backend for that session.
+**渲染倍率** selects 0.5x, 0.75x or 1x for eligible render targets. For
+NX2, **NS2 渲染预设** can instead select 720p, 1080p, 1440p or 2160p.
+The emulated GPU scales a 1920 by 1080 source by 2/3, 1, 4/3 or 2. Games
+can render at other sizes or change resolution dynamically. The NVN HLE
+path uses the core's own handheld and docked reference sizes. The last
+multiplier is retained for non-NX2 games. The window dimensions are
+independent of the render targets. High resolution increases memory use
+and can reduce frame rate; it does not change the panel's pixel count.
+
+**帧率上限** adds a 30 or 60 FPS ceiling to the library player. The default
+adds no limit. This does not disable a game's own frame pacing or speed up
+a slow game. Pausing and resuming resets the deadline, not the guest clock.
+**着色器缓存** controls disk replay and the Vulkan pipeline cache. Disabling
+it does not delete the previous cache. **异步编译着色器** enables background
+translation where supported. The guest GPU commands and shader binaries
+still require translation even though the host renderer uses Vulkan.
+
+**NX2 并行图形** is off by default. It selects the lower GPU accuracy preset
+for NX2 games, allowing a second thread to process engine commands. Some
+workloads rely on stricter cache and fence ordering. If the image or game
+behaviour changes unexpectedly, turn the option off and restart the game.
+It does not change CPU accuracy, and does not apply to ordinary NROs.
+
+The launch overlay reports validation, loading, shader replay and waiting
+for the game. Counts refer to replay attempts, not driver cache hits. The
+overlay goes away on a visible guest frame; **隐藏进度** dismisses it earlier.
+**暂停** or Escape pauses the system. **继续** resumes it and
+**停止** requests an exit and returns to the library. Loss of focus releases
+keys and pauses; destruction of the surface stops the guest. The upper limit
+is 24 hours per library session. FPS counts renderer callbacks; the first
+buffer can be black. Neither a frame count nor a loading animation establishes
+that a game reaches gameplay.
+
+### Diagnostics
+
+Under **诊断**, **打开自制程序** opens the system document picker.
+Choose a trusted `.nro` file, or select `main` and `main.npdm` together.
+The host opens the selected files read-only, duplicates the handles before
+queueing work and validates a private snapshot. It needs no general file
+access permission. Use **停止** to end a session. Hiding or changing the
+surface cancels the session. The development host has a five-minute limit
+and discards guest saves and settings at the end of each run. These controls
+are separate from **测试 NX2** and **测试色条** and do not add a library entry.
+
+### Editable application project
+
+Add `--export-project` to the connected `hap.py` command above. It prints
+the path and SHA-256 of a ZIP in `$XDG_CACHE_HOME/eglantine-local`. The ZIP
+contains an `Eglantine` project with the ArkTS UI, C++ N-API host, resources,
+the two prebuilt ARM64 libraries and license notices. Editing the emulator
+core itself still requires the source checkout and the native build.
+
+Extract to a new directory and open the `Eglantine` folder in an SDK 26
+DevEco environment. Use the `default` product and `entry` module. The icon is
+an ordinary file, not a link into the checkout. The project does not carry
+the SDK, generated build directories, host-specific dependency links or a
+signing identity. Configure your own development profile before installation.
+
+### Device acceptance
+
+The host declares an ARM64 `2in1` target and SDK 26. Use a developer profile
+that covers the selected test device and `org.oheco.eglantine`. Sign the
+connected build with the HarmonyOS development tools, keeping the signing
+material outside this checkout. Neither the unsigned build nor the disposable
+signature test supplies that profile.
+
+The debug application declares `ohos.permission.kernel.EXEMPT_ANONYMOUS_EXECUTABLE_MEMORY`
+and the restricted `ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY`.
+The latter requires explicit approval in the signing profile. Its JIT uses
+separate writable and executable phases. A diagnostic before presentation
+or boot checks a single private page: `-107` means allocation failed,
+`-2000 - errno` indicates RW to RX failure and `-3000 - errno` indicates
+RX to RW failure. A terminal test can succeed while the application process
+rejects the same transition. Never enable both write and execute as a fallback.
+
+For a local test on an authorized computer, set `PROJECT` to the trusted
+project ZIP, `DIGEST` to its independently recorded SHA-256 and `TARGET` to
+the authorized `127.0.0.1:port` connection reported by `hdc list targets`.
+The exact target must appear once. Other connections may remain attached;
+device checks and installation explicitly select the specified target.
+Keep the checksum alongside the ZIP. Run the preflight first:
+
+```sh
+python3 -I tools/ohos/tests/device.py "$PROJECT" --sha256 "$DIGEST" --device "$TARGET"
+```
+
+Only add `--install` when ready to sign and install. Use an interactive
+terminal with `oo` 0.13 or newer, `devecocli` 1.3.5, Node.js and the SDK
+on `PATH`. This uses a temporary local project index, the official account
+authorization flow and the SDK's debug signing tools. The device must be
+trusted. The selected signing profile must be approved for the device and
+the requested permissions. Complete any sign-in directly in the browser.
+The exported build is temporary. `oo` manages the persistent signing
+configuration under the private `XDG_CONFIG_HOME` outside the checkout.
+
+The default is a fresh installation. An explicit `--update-from N` checks
+for the installed debug bundle with version name `1.1.0` and version code
+`N` before allowing the SDK to update it. It does not uninstall anything.
+Never select an existing copy without the owner's approval.
+
+On an authorized test device without an existing copy, set `TARGET` to its
+connection key and `SIGNED_HAP` to the signed application path:
+
+```sh
+hdc list targets
+hdc -t "$TARGET" install "$SIGNED_HAP"
+hdc -t "$TARGET" shell aa start -a EntryAbility -b org.oheco.eglantine
+```
+
+Open **诊断** and check that **测试色条** displays six bars and **测试 NX2** shows the red and
+green halves with a 31.25 MHz result. Focus the surface, hold A and Up, then
+switch away and back. The pressed-key count must return to zero. Open both
+sample formats with the picker and check that each exits. Stop a trusted
+looping program, then run the NX2 test again. A successful command-line or
+N-API check does not establish any of these on-screen results.
+
+`tools/ohos/tests/check_window.py` reads the focused application on the
+primary display. Add `--launch` to start `EntryAbility` first. With a
+pattern it clicks the corresponding control and
+checks the status text and frame count. With `--capture` it also uses the
+DevEco UI tool and system `libpng.z.so` to check the visible color samples.
+Keep the window completely unobscured. A temporary display capture is used
+for sampling; only the application content is written to the named new PNG.
+
+```sh
+python3 -I tools/ohos/tests/check_window.py --device "$TARGET" --launch --settings --capture settings.png
+python3 -I tools/ohos/tests/check_window.py --device "$TARGET" --launch --game --capture game.png
+python3 -I tools/ohos/tests/check_window.py --device "$TARGET" --pattern bars --capture bars.png
+python3 -I tools/ohos/tests/check_window.py --device "$TARGET" --pattern nx2 --capture nx2.png
+python3 -I tools/ohos/tests/check_window.py --device "$TARGET" --keyboard
+```
+
+Run `--launch --bindings` separately only with permission to change
+the keyboard settings in an idle application. It needs the default W
+and A bindings. It tests cancellation, temporarily exchanges W and A,
+reopens the settings, then exchanges them back. Keep the application
+focused and do not move or resize its window during the test.
+
+The game test expects the library with Star Tide selected and the default
+nearest-neighbor filter. It checks the sky, sun and moving hull, pauses,
+resumes, and stops the guest. The capture option also writes a separate
+library crop. The optional keyboard test requires an idle window. It focuses the guest
+surface and uses `uinput` to hold A and Up, then Tab to move focus while
+the keys are still down. It checks for two pressed keys, zero on blur and
+zero after release using the window inspector. Do not interact with the
+desktop during this test. It exercises ArkUI input, not a physical keyboard.
+
+## Running a local NUP
+
+Use the archive only on its owner's computer. The CLI reads it in place
+and uses a disposable profile. The inspection checks the directory digest,
+program and platform. It is not a full verification of every member.
+
+```sh
+python3 -I tools/ohos/core/run.py --inspect-nup "$MY_ARCHIVE"
+python3 -I tools/ohos/core/run.py --nup "$MY_ARCHIVE" --max-seconds 120
+python3 -I tools/ohos/core/check_nup.py "$MY_ARCHIVE" --trusted-hap "$HAP" --seconds 300 --capture-dir "$FRESH_OUTPUT"
+```
+
+The last command uses only a locally built, trusted HAP, extracts and signs
+its native modules, imports a temporary game copy through N-API, runs muted
+with an OHOS consumer surface and removes the temporary profile. It does not
+install a HAP. The output directory must be new. It receives sampled PNGs,
+not the input files. Omit `--capture-dir` for counts only. The test requests
+960 by 540 buffers and bilinear scaling. Use `--key 2220:down --key 2360:up`
+to tap the D-pad at specified acquired frames. Available names are `a`, `b`,
+`up`, `down`, `left` and `right`. Omit the option for unattended startup.
+The native check requires multiple frames and a nonuniform sample. Inspect
+the actual pixels before reporting a menu or gameplay. Do not distribute
+game data or include it in developer packages.
+
+For an idle language-menu comparison with the same locally supplied Pokémon
+Pokopia input, use `--benchmark-menu --seconds 420` without `--key`. This
+checks a fixed selection and background colors in the 960 by 540 image
+before taking a 20-second interval of renderer callbacks. It reports times
+from the launch request, excluding import. `--repeat` keeps the disposable
+library and cache for one more run in a new process. Each run must pass;
+a timeout or a black frame is not a menu result. `--options` on the version
+7 test host accepts the same mask as the UI: bits 0, 1 and 2 enable multicore,
+disk caching and asynchronous compilation; bits 3 and 4 select 0.5x (0),
+0.75x (1) or 1x (2). Bit 5 opts into the experimental NX2 graphics path.
+For example, 23 enables all three regular features at 1x. The default mask
+is 15 (0.75x); mask 47 adds the experimental graphics path at the same scale.
+Version 8 adds bits 6 and 7: use 0 for page tables, 1 for fastmem, 2 for
+native execution. At 0.5x with all four switches enabled, the corresponding
+masks are 39, 103 and 167. Set `--docked` to test the docked path. Version 9
+adds bits 8 and 9 for `--fps-limit` (0, 30 or 60, encoded as 0, 1 or 2)
+and bits 10 through 12 for `--target` (0 for multipliers, 1 through 4 for
+720, 1080, 1440 and 2160). An explicit target clears bits 3 and 4. Example:
+`--options 167 --docked --target 720 --fps-limit 30 --benchmark-menu`.
+Inspect `cpu_backend`, `memory`, `game_display`, `frame_limit` and the
+render pass sizes for the actual selection. `--timings` also records
+`OHOS present timings` for 120-frame
+intervals with synchronous presentation. They are host times for applet
+capture, frame reuse, drawing, image acquisition, the worker and presentation.
+`--timings` enables the optional NX2 timeline and Vulkan pass instrumentation
+in the test process. Run it separately from the frame-rate comparison. The
+core's rolling statistics can span earlier scenes, and a device without
+timestamp support may omit GPU pass measurements.
+The host limiter runs inside the display callback, so limited runs can
+include intentional pacing in reported waits. Compare GPU latency with
+the host limiter off. Do not treat menu timing as gameplay throughput.
+
+## Running standalone homebrew
+
+After the native build, run `python3 -I tools/ohos/core/run.py --self-test`
+for the bundled NX2 diagnostics. It uses a fresh offscreen Vulkan window;
+no external inputs are needed. Check for `clock_pixels=57600 mismatches=0`
+and `clock_boot=PASS renderer=vulkan nx2=1 frequency=31250000`.
+
+Add `--capture /absolute/path/to/first.png` to save a real consumer frame.
+The destination must be a new PNG in an existing directory. The capture
+uses the native stride and channel order, and writes 320 by 180 RGBA pixels.
+This also works with a trusted homebrew program that submits an image. An
+otherwise normal exit without a displayed frame returns 15 with
+`capture=NO_FRAME` and does not create a file. `--null` cannot capture.
+
+Use the native runner only with **trusted**, unencrypted ARM64 programs.
+`--cpu pages` is the default. Select `--cpu fastmem` to request direct
+memory access or `--cpu nce` for native execution when supported. A failed
+mapping or unhandled native execution fault reports exit code 19. Inspecting
+a NUP does not launch a CPU backend.
+Each invocation uses a disposable home and loads a private snapshot. This
+keeps settings, saves and adjacent loader inputs separate. It is not a
+security sandbox. The command-line window is offscreen. The runner reports
+the detected platform, the number of compositor callbacks and how the
+program stopped. It does not force the clock or submit any test frames for
+an external program.
+
+```sh
+python3 -I tools/ohos/core/run.py --nro "$XDG_CACHE_HOME/eglantine-1.1.0-ohos/bin/clock.nro"
+python3 -I tools/ohos/core/run.py --exefs "$MY_HOMEBREW_DIR" --max-seconds 45
+python3 -I tools/ohos/core/check_homebrew.py
+```
+
+The generated NRO requires the component build without `--probes-only`.
+NROs are loaded on the original platform. To select NX2, supply an ExeFS
+directory containing only an uncompressed `main` and its `main.npdm` with
+NX2 metadata. The loader accepts 64-bit applications with a 39-bit address
+space. Programs are limited to 64 MiB on disk and 128 MiB with BSS; the
+metadata limit is 64 KiB. Use a direct path without links or `..` components.
+Links, parent traversal and extra ExeFS modules are rejected.
+The default execution limit is 30 seconds; `--max-seconds` accepts 1 to 300.
+Exit 2 indicates a rejected input, 4 a load failure and 124 a timeout. Use
+`--null` to test without Vulkan. This entry point does not retain saves.
+The clock image loaded with `--nro` writes pixels but requests no display
+services of its own. It therefore exits with `frames=0`, unlike `--self-test`.
+The homebrew check tries both renderers, corrupt headers, invalid segments,
+metadata, ambiguous containers, links, extra modules, compressed code and
+timeout of a looping test program. It reports a separate skip when the host
+denies hard link creation even on the private temporary filesystem. It also
+checks a captured PNG, refuses to overwrite an existing image, and verifies
+that the NRO sample exits without an image.
+
+## Local development archive
+
+Run `python3 -I tools/ohos/stage.py` after both native builds. For a named
+component build, also pass `--components` with the name used by `build.py`.
+Pass `--keep-unpacked` to retain a ready-to-run copy under the archive's
+digest-qualified name. The script prints the full command path after running
+the unpacked copy and checking that it produces an identical consumer PNG.
+It does not change `PATH` or a package manager installation.
+
+The script writes a developer archive and a matching `.sha256` file under
+`$XDG_CACHE_HOME/eglantine-local` after checking the signed ELF, extracting
+to an isolated directory and running both a command symlink and the versioned
+entry point. It checks the generated NX2 ExeFS against the component NRO and
+loads each in a fresh Vulkan session. The extracted tree needs
+system `sh`, `realpath`, `dirname`, Python 3 and the system window, image,
+buffer, audio and Vulkan libraries. Use an application-private filesystem
+that preserves permissions. With `ARCHIVE` set to the printed path, in a
+new empty directory:
+
+```sh
+tar -xzf "$ARCHIVE"
+./eglantine-1.1.0-ohos.1/bin/eglantine --version
+./eglantine-1.1.0-ohos.1/bin/eglantine --self-test --capture first.png
+./eglantine-1.1.0-ohos.1/bin/eglantine --exefs ./eglantine-1.1.0-ohos.1/samples/nx2
+./eglantine-1.1.0-ohos.1/bin/eglantine --nro ./eglantine-1.1.0-ohos.1/samples/clock.nro
+```
+
+This is the offscreen runner, not an installable HAP. The
+launcher resolves its own directory, not the current directory or the
+development checkout. Use `--inspect-nup`, `--nup`, `--nro`, `--exefs`, `--null` and `--max-seconds`
+as for the source launcher. The runtime package carries the guest assembly,
+dependency manifests, licenses and notices, and a per-file SHA-256 manifest.
+The `core-inputs.json` patch lists describe the prepared CPM sources. The
+native OpenSSL build uses a separate extraction without the CPM patch. Its
+configuration and static library hashes are in `docs/openssl-native.json`.
+The upstream [time zone converter](https://git.eden-emu.dev/eden-emu/tzdb_to_nx/src/commit/d548b3bca566a5224468e77f275437b990bd147d/README.md)
+describes the `230326` data archive as public domain. The corresponding
+[tz license](https://github.com/eggert/tz/blob/afcea8761543ac97aeee6399b62763ffa0abfac4/LICENSE)
+distinguishes data from the three BSD-licensed date and formatting source
+files. This build uses the pinned data archive, not those programs. Review
+dependency licensing and corresponding source obligations before distribution.
+
+Use the following after building the presenter and `build-native-8` above
+to stage the two release files and their SHA-256 sidecars. Keep `OUT` on
+a filesystem with normal permissions. Use a fresh directory per build.
+
+```sh
+OUT="$XDG_CACHE_HOME/eglantine-release/1.1.0-ohos.1"
+python3 -I tools/ohos/stage.py --build-name build-native-8 --release-dir "$OUT"
+python3 -I tools/ohos/hap.py --check-native --with-game --export-project --release-dir "$OUT" \
+  --presenter "$XDG_CACHE_HOME/eglantine-1.1.0-ohos/bin/libeglantine_presenter.so" \
+  --core "$XDG_CACHE_HOME/eglantine-1.1.0-core/build-native-8/bin/libeglantine_core.so"
+```
+
+### Local catalog rehearsal
+
+With `ARCHIVE` set to the absolute developer archive path, keep its `.sha256`
+file next to it and run:
+
+```sh
+python3 -I tools/ohos/tests/check_catalog.py "$ARCHIVE"
+```
+
+This separate integration test needs native `oo`, Go, Node.js and the
+HarmonyOS signing tools. The `oheco` and `oheco-packages` checkouts default
+to siblings of Eglantine. Override them with `--manager` and `--packages`.
+It copies the directory inputs into a private temporary directory, checks
+the release entry against both packages (or adds an entry if missing),
+builds the full v6 index and runs the
+site's DOM contract checks. The index and local archive use separate
+loopback ports. The real Python dependency is downloaded through the local
+SOCKS5 proxy on port 10808 from the release URL in the copied catalog.
+This test is not part of the offline build.
+
+The test uses a new `OHECO_ROOT` containing spaces. After `oo update`, a
+dry run and installation it closes both local endpoints, switches to the
+installed version, exercises the default and versioned commands with only
+the isolated Python and system utilities on `PATH`, then removes Eglantine
+and its automatic dependency. This does not publish an artifact, edit the
+real catalog or verify an installation from the public index.
+
+To also verify the project, set `PROJECT` to a trusted ZIP just generated
+with `--export-project` from this checkout:
+
+```sh
+python3 -I tools/ohos/tests/check_catalog.py "$ARCHIVE" --project "$PROJECT" --build-name build-clean-1
+```
+
+Use the name of the build containing `ohos_metadata_test`. This checks the
+`oo export` installation plan with `--install --dry-run`, then performs a
+plain export, verifies the files and rebuilds the exported host offline in
+a path containing spaces. It checks the resulting HAP and native entry
+points without developer-account login or changes to a connected device.
+
+## Initial device results
+
+On the tested 4 KiB page ARM64 terminal, a single 256 GiB mapping succeeded
+but 384 and 512 GiB reservations failed with `ENOMEM`, including with
+`PROT_NONE`. The contiguous mapping tests therefore exercise a 38-bit arena.
+The production guest reserve stays at 39 bits. The test uses Eglantine's
+`PageTable`, `SparseLargeVector` and Dynarmic with absolute offsets. It
+verifies distinct writes to the first and last guest pages and the switch
+to callbacks for a rasterizer-cached page. The 14 GiB sparse backing test
+touches five 64 KiB regions, including the 4, 8 and 12 GiB boundaries.
+It does not attempt to keep the whole backing resident. If reservation fails, the
+backing remains allocated and its unpinned pages can be reclaimed. On this
+host `vmsplice` copied the bytes. The pinned-page check uses `SEEK_DATA`
+before reading the cleared page and compares pinned and unpinned behavior.
+
+Maleoon 935 reports Vulkan 1.3.309. The system driver exposes the required
+extensions but not `dualSrcBlend`, `logicOp`, `multiViewport` or
+`vertexPipelineStoresAndAtomics`. Its `maxViewports` is 1 instead of 16.
+These are real deficits even if presentation works. No feature or limit is
+reported to Eglantine as supported merely to get past the checks.
+
+The B312 driver requires 256-byte storage descriptor alignment and 16-byte
+uniform descriptor alignment. The `[storage-alignment]` regression copies
+words from an aligned binding and a binding offset by 16 bytes, then checks
+an inline update to the latter and the word next to the destination.
+Both temporary copies returned zero before the alignment fix. The GPU probe
+reports the alignment values, the non-coherent atom size, sparse image
+format properties and the allocation
+requirements of a single-layer R8 image. On this host the actual R8 image
+has 256 by 256 blocks, 64 KiB alignment, the single-mip-tail flag and no
+tail at one level. The single-mip-tail flag does not imply a shared tail
+for a texture with just one layer. The driver does not advertise strict
+non-resident reads. Avoid assuming unmapped tiles always read as zero.
+Row compaction was observed to corrupt adjacent pixels after remapping on
+Maleoon. Keep the 64 KiB bindings separate there. A three-tile row therefore
+uses three binds rather than one; the pixel expectations do not change.
+
+`$XDG_CACHE_HOME/eglantine-1.1.0-ohos/bin/ohos_gpu --timestamps` checks
+20,000 timestamps with explicit completion, result reads and slot reuse.
+The NVN profiler retains the logical samples across smaller submissions
+on Maleoon. Large batches of counters outside a render pass also collect
+completed queries before reuse. In-pass occlusion copies include availability
+words on this device. The resolve shader accounts for the wider stride.
+
+The first full GPU-required run had 24 failures. After the port fixes,
+`verify.py --vulkan --tests --require-gpu` ran 1,745 cases twice on the
+Maleoon 935 B312. Both runs passed 1,693 with no failures. The default
+build passed 78,160,115 assertions with seed 770098541. A separate clean
+build passed 78,135,163 assertions with seed 1529606096.
+The same 52 cases skipped, including those requiring host import, BC support,
+graphics pipeline libraries and unavailable external fixtures. The 88
+`[ampere]` cases passed separately with 60,374 assertions. The host shader
+build generated 121 SPIR-V and 83 source headers. A second component build
+in a new directory passed all 12,715 assertions, with only the optional NVN
+name reference skipped. These figures describe this device and the modified
+test tree, not the result of running the unmodified tag.
+
+The JIT and complete core ran the two clock variants on this host. Both
+crossed noncontiguous device pages, and the 320 by 180 offscreen windows
+matched all pixels. The extracted HAP core also submitted two test frames,
+consumed 960 silent frames per run through OHAudio and observed virtual
+controller transitions. The isolated N-API test confirmed both startup and
+running cancellation, cleanup, exclusive use and a successful restart after
+each stop. The CLI test passed four loads, twelve malformed or disallowed
+inputs and two timeouts. The host refused hard link creation, so that one
+additional check was skipped. A temporary HAP signature verified and a
+modified copy was rejected.
+
+### Signed 2in1 application
+
+On the API 26 development computer, the signed build without the writable
+code memory ACL could not switch a private page from RW to RX (`EINVAL`).
+After the developer profile authorized the ACL, HDC installed the debug
+application and the system reported both memory permissions granted. The
+same two native modules then ran successfully in the ArkUI process.
+
+The earlier local `org.oheco.eglantine` build (`1.1.0`, version code 5)
+displayed a 2090 by 997 surface. The second submitted frame matched the
+six color samples and twelve gray samples. The system keyboard test showed
+zero keys, two with A and Up held, zero after moving focus with Tab and
+zero after release. The third frame reported 31.25 MHz with red and green
+samples `ff0000` and `00ff00`. These checks use the built-in guest and
+system-injected input. They do not verify physical keyboard hardware,
+manual document selection, a guest-driven VI presentation path or retail
+game compatibility. The editable project was also exported from a temporary
+catalog and rebuilt offline. There was no public release or index change.
+
+### Version code 6
+
+On the same computer an in-place debug update retained the application data
+and both memory permissions. The installed library started Star Tide on a
+2090 by 1206 Vulkan surface. Sky, sun and moving hull samples matched the
+guest. The toolbar showed 29.9 FPS before pause and 30.0 FPS after resume.
+Stopping returned to the library. Both diagnostic patterns and the A + Up
+focus-loss check passed again. Separately, with the packaged native modules,
+the guest entered a round on A, moved right and left and exited on Plus.
+The storage test verified independent profiles and an SD file surviving
+removal and reimport. It did not exercise a game's own save/load UI.
+
+The GPU-required suite passed 1,693 cases and skipped 52 with no failures
+on this build (seed 1529606096). All 88 Ampere tests and all 12,715 component
+assertions passed. The optional NVN name reference was unavailable.
+
+A local NUP test used a user-provided Pokémon Pokopia archive, not included
+in the project. Its base and update (revision 327680) loaded as NX2. The
+first VI presentation in an isolated CLI test moved from 206.20 seconds to
+3.39 seconds after narrowing JIT page updates. That first buffer was black.
+The new CLI counted 1,347 presentations during a 120-second run. A separate
+five-minute test using the HAP libraries and a 320 by 180 offscreen consumer
+acquired 3,455 buffers, including changing loading images, publisher logos
+and the language menu. These are single-device observations, not a steady
+gameplay FPS measurement. The test used a disposable profile with no imported
+system files. It does not demonstrate full compatibility, in-game saves or
+the physical device's document picker.
+
+### Version code 7
+
+On the API 26 development computer, the foreground test process could use
+nine CPUs. The table shows separate runs of the packaged N-API libraries
+using the same local NUP, a muted 960 by 540 Vulkan consumer and bilinear
+output. All times start after import at the request to run the game. A cold
+run starts with a new application profile, not a cleared system driver cache.
+The menu interval starts on an image check and lasts at least 20 seconds.
+
+| Host and settings | First nonblack sample | Language menu | Menu FPS |
+| --- | ---: | ---: | ---: |
+| 6, single core, 1x | 60.72 s | 190.31 s | 15.75 |
+| 7, multicore, 0.75x | 54.87 s | 121.06 s | 16.41 |
+| 7, same profile, second process | 55.11 s | 119.90 s | 17.03 |
+| 7, multicore, 0.75x, experimental NX2 graphics | 58.83 s | 123.15 s | 46.44 |
+| 7, experimental NX2 graphics, new profile | 55.76 s | 126.75 s | 43.36 |
+| 7, experimental NX2 graphics, repeat of preceding run | 52.55 s | 108.00 s | 41.81 |
+
+Each repeat restored 54 graphics and 11 compute pipelines (87.3 and 97.5 ms)
+and supplied 669,272 bytes of validated cache data to the driver. This does
+not establish a driver hit rate. The experimental mode changes both command
+scheduling and GPU accuracy. Results for that mode do not apply to the
+default configuration. The test did not enter gameplay. Background runs
+with only four schedulable CPUs and heavy contention were much slower;
+some did not show a visible frame before timeout.
+
+### Version code 8
+
+The following local Pokopia measurements use the version 7 method above,
+with multicore, disk caching, asynchronous shaders, handheld mode, 0.5x
+resolution and experimental parallel graphics in every row. The same API
+26 computer ran each foreground test separately using the packaged ARM64
+libraries in a 960 by 540 offscreen consumer. The harness rejected a CPU
+fallback and checked the selected language and background colors before
+counting frames. The images were also inspected. The intervals exclude NUP
+import and have no CPU, GPU or presentation tracing enabled.
+
+| Version and active path | First nonblack | Menu | Sample | Menu FPS |
+| --- | ---: | ---: | ---: | ---: |
+| 7, Dynarmic page tables | 57.43 s | 128.86 s | 20.42 s | 35.65 |
+| 8 development, Dynarmic fastmem (128 GiB) | 53.52 s | 116.58 s | 20.48 s | 37.20 |
+| 8, ARM64 NCE (64 GiB) | 25.68 s | 57.27 s | 20.22 s | 45.05 |
+| 8, ARM64 NCE (64 GiB), second process | 18.91 s | 44.82 s | 20.41 s | 47.68 |
+
+The second native run reloaded 46 graphics and 11 compute pipelines in
+88.5 ms. An earlier experimental build using a 128 GiB native window and
+reactive flushing registered 22.69 and 26.77 FPS. Reservation sizes vary
+between processes, and these observations do not isolate the effect of
+any single change. The final native run's rolling 600-present fence wait
+was 11.14 ms (9.53 ms on repeat) versus 23.10 ms on version 7. These
+intervals include other scenes and are not menu-only averages. No run
+used the player's save or measured the game world. Do not extrapolate
+these FPS values to a larger physical window, gameplay or another device.
+
+The complete native suite passed 1,699 cases with 52 skips and zero
+failures, using seed `1529606096`. The application-library checks exercised
+all three CPU paths with Star Tide, including real VI frames, pause, resume,
+stop and restart. Native execution is experimental. Use **快速映射** or
+**兼容** for games with graphics, memory or synchronization issues.
+
+### Version code 9
+
+On the same computer, each row below used a separate empty profile, the
+packaged core, ARM64 NCE, parallel NX2 graphics and the existing menu test.
+All four docked runs used GPU timing to check actual dimensions, not just
+the 960 by 540 consumer. They used the game's unmodified 1920 by 1080
+display layout. Values for a 60 FPS ceiling are still workload-dependent.
+
+| Docked preset | Main render passes | Host cap | Menu reached | Menu FPS |
+| --- | --- | --- | ---: | ---: |
+| 720p | 1280 by 720 | 30 | 47.47 s | 29.44 |
+| 1080p | 1920 by 1080 | None | 54.86 s | 38.66 |
+| 1440p | 2560 by 1440 | 60 | 58.78 s | 26.86 |
+| 2160p | 3840 by 2160 | None | 51.64 s | 15.55 |
+
+With tracing off and no host cap, a handheld 1x comparison returned
+51.88 FPS on version 8 and 48.20 FPS on version 9. A presentation worker
+experiment returned 46.53 FPS and was not retained. The runs used different
+address reservations. The reduced capture work did not establish a net
+speedup. With tracing at 1080p, waiting moved from the applet to the
+worker. The time before reaching the menu is not an FPS measurement.
+
+The earlier native exit reported reason `0x8`. Its precise trigger could not
+be reproduced. Version 9 checks the interrupted context, guards TLS on
+early exit, validates the entire access before handling an alignment fault
+and reports the signal and entry path on failure. Invalid memory accesses,
+writes to code and undefined instructions still stop execution. The tests
+do not establish stability in the game world, with existing saves, or on all
+devices. If the problem recurs, note the mode, active backend, resolution,
+startup stage and time so the matching diagnostic can be inspected.
+
+FUKKO by Vortex727 (https://github.com/Vortex727/FUKKO).
+VTX-HLE by Vortex727 (https://github.com/Vortex727/FUKKO). See `vtx-hle/NOTICE`.

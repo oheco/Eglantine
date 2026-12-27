@@ -13,6 +13,9 @@
 #include "common/progress_counter.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
+#if defined(__OHOS__) && defined(HAS_NCE)
+#include "core/arm/nce/arm_nce.h"
+#endif
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/debugger/debugger.h"
@@ -123,6 +126,22 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
         const bool data_abort = !step_completed && True(hr & Core::HaltReason::DataAbort);
         const bool interrupt = !step_completed && True(hr & Core::HaltReason::BreakLoop);
 
+#if defined(__OHOS__) && defined(HAS_NCE)
+        if ((prefetch_abort || data_abort || True(hr & Core::HaltReason::CodeGenerationFailure)) &&
+            Settings::IsNceEnabled() && process->IsApplication() && !system.DebuggerEnabled()) {
+            if (data_abort && !prefetch_abort && False(hr & Core::HaltReason::CodeGenerationFailure) &&
+                static_cast<Core::ArmNce*>(interface)->ResolveDataFault(*thread)) {
+                return;
+            }
+            interface->GetContext(thread->GetContext());
+            LOG_ERROR(Core_ARM, "OHOS native execution stopped on CPU {} at PC {:#x} (reason {:#x})",
+                      m_core_index, thread->GetContext().pc, static_cast<u64>(hr));
+            system.RequestStop();
+            system.Exit();
+            thread->RequestSuspend(kernel, SuspendType::Debug);
+            return;
+        }
+#endif
 
         if (True(hr & Core::HaltReason::CodeCacheMiss)) {
             interface->ResolveCodeCacheMiss();

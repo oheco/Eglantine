@@ -75,7 +75,12 @@ public:
 #endif
 
     bool SupportsFastmem() const noexcept;
+#if defined(__OHOS__) && defined(ARCHITECTURE_arm64)
+    void MarkFastmemSite(u64 pc) noexcept;
+    void ClearFastmemSites(std::size_t code_size) noexcept;
+#else
     void SetFastmemCallback(std::function<FakeCall(u64)> cb);
+#endif
 
 private:
     struct Impl;

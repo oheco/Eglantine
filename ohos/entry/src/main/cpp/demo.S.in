@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+.section .rodata
+.balign 16
+.global eglantine_demo_start
+.hidden eglantine_demo_start
+.global eglantine_demo_end
+.hidden eglantine_demo_end
+eglantine_demo_start:
+.incbin "@CMAKE_CURRENT_SOURCE_DIR@/StarTide.nro"
+eglantine_demo_end:

@@ -6,7 +6,7 @@
 
 namespace Core {
 
-#ifdef HAS_NCE
+#if defined(HAS_NCE) || defined(__OHOS__)
 constexpr size_t VirtualReserveSize = 1ULL << 38;
 #else
 constexpr size_t VirtualReserveSize = 1ULL << 39;

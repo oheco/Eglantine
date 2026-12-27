@@ -30,6 +30,12 @@
 #define GuestAlignmentFaultSignal SIGBUS
 #define GuestIllegalInstructionSignal SIGILL
 
+#ifdef __OHOS__
+#define NceEntryFailed 8
+#define SignalCodeOffset 8
+#define ThreadSignalCode 6
+#endif
+
 #define GuestContextSp 0xF8
 #define GuestContextHostContext 0x320
 
